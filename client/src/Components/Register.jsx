@@ -1,6 +1,6 @@
 import React from 'react';
 import BackButton from './BackButton';
-import axios from 'axios';
+import { api } from '../api';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {toast} from 'react-toastify';
@@ -25,8 +25,8 @@ const Register = ({ setShowModel1 }) => {
       number,
     };
     console.log(data);
-    axios
-      .post("https://restro-27c7.onrender.com/register", data)
+    api
+      .post('/register', data)
       .then((response) => {
 
           toast.success(response.data.message);

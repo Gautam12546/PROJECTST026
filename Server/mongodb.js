@@ -82,6 +82,15 @@ const menuItemSchema = mongoose.Schema({
   }, {
     timestamps: true
   });
+
+  function stripSensitiveFields(_doc, ret) {
+    delete ret.password;
+    delete ret.verificationToken;
+    return ret;
+  }
+
+  shopUserSchema.set('toJSON', { transform: stripSensitiveFields });
+  shopUserSchema.set('toObject', { transform: stripSensitiveFields });
   
   const ShopUser = mongoose.model('ShopUser', shopUserSchema);
   

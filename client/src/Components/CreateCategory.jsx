@@ -1,8 +1,7 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState } from 'react';
 import BackButton from './BackButton';
 import { useCookies } from 'react-cookie';
-import jwtDecode from 'jwt-decode';
-import axios from 'axios';
+import { api, authConfig } from '../api';
 import { toast } from 'react-toastify';
 import app from '../../firebase';
 import { getDownloadURL, getStorage, ref, uploadBytes } from 'firebase/storage';
@@ -11,14 +10,6 @@ function CreateCategory({setShowModel2,setChange}) {
     const [itemname , setItemName] = useState('');
     const [file , setFile] = useState(null);
     const [cookies] = useCookies(['token']);
-    const [value, setValue] = useState('');
-
-  useEffect(() => {
-    if (cookies.token) {
-      const decodedToken = jwtDecode(cookies.token);
-      setValue(decodedToken.data);
-    }
-  }, [cookies]);
 
   async function handleUpload(e){
     const img = e.target.files[0];
@@ -37,19 +28,19 @@ function CreateCategory({setShowModel2,setChange}) {
     function handlesubmit(event){
         event.preventDefault();
     
-        const formData ={
+        const formData = {
           itemname,
           file,
-          value
-        }
+        };
 
-        axios.post("https://restro-27c7.onrender.com/addcategory", formData)
+        api.post('/addcategory', formData, authConfig(cookies.token))
         .then((response) => {
             toast.success(response.data.message);
             setChange(prevState => !prevState);
             setShowModel2(false);
         })
         .catch((err) => {
+            toast.error(err.response?.data?.message || 'Failed to add category');
             console.log(err);
         });
     }

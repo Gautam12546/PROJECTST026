@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import Card from './Card';
 import FoodCategory from './FoodCategory';
 import { useNavigate, useParams } from 'react-router-dom';
-import axios from 'axios';
+import { api } from '../api';
 import { FaRegStar } from 'react-icons/fa';
 import {toast} from 'react-toastify';
 import All from '../assets/All.jpg';
@@ -15,9 +15,7 @@ function Belowbx() {
     const { id } = useParams();
 
     useEffect(() => {
-        axios.get('https://restro-27c7.onrender.com/usermenu', {
-            params: { value: id }
-        })
+        api.get(`/public/menu/${id}`)
         .then((response) => {
             setUserData(response.data.data);
             setMenuItems(response.data.data.menu);
@@ -37,7 +35,7 @@ function Belowbx() {
 
     return (
         <>
-            <Card id={id}/>
+            <Card shopName={userData.shopName} />
            
 
             <div className="grid grid-cols-4 gap-4 flex-wrap">
