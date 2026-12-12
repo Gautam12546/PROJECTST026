@@ -8,7 +8,7 @@ const crypto = require('crypto');
 const nodemailer = require('nodemailer');
 const jwt = require('jsonwebtoken');
 require('dotenv').config();
-const ShopUser = require('./mongodb');
+const { ShopUser, Table } = require('./mongodb');
 
 const app = express();
 const port = process.env.port;
@@ -58,23 +58,28 @@ function authenticateToken(req, res, next) {
   }
 }
 
+function formatPublicMenuData(user, extra = {}) {
+  return {
+    shopName: user.shopName,
+    category: user.category,
+    menu: user.menu,
+    ...extra,
+  };
+}
+
 async function sendPublicMenu(id, res) {
   if (!id || !mongoose.Types.ObjectId.isValid(id)) {
-    return res.status(400).send({ data: null, message: 'Invalid shop ID' });
+    return res.status(400).send({ data: null, message: 'Invalid QR code' });
   }
 
   try {
     const user = await ShopUser.findById(id).select('shopName category menu').lean();
     if (!user) {
-      return res.status(404).send({ data: null, message: 'User not found' });
+      return res.status(404).send({ data: null, message: 'Invalid QR code' });
     }
 
     return res.send({
-      data: {
-        shopName: user.shopName,
-        category: user.category,
-        menu: user.menu,
-      },
+      data: formatPublicMenuData(user),
     });
   } catch (error) {
     console.error(error);
@@ -381,6 +386,100 @@ app.delete('/category/:itemId', authenticateToken, async (req, res) => {
   } catch (error) {
     console.error(error);
     res.status(500).send({ message: 'Internal Server Error' });
+  }
+});
+
+// List tables owned by the authenticated shop
+app.get('/tables', authenticateToken, async (req, res) => {
+  try {
+    const tables = await Table.find({ owner: req.userId }).sort({ createdAt: -1 });
+    res.send({ data: tables });
+  } catch (error) {
+    console.error(error);
+    res.status(500).send({ message: 'Internal Server Error' });
+  }
+});
+
+// Create a table with a unique random hex token
+app.post('/tables', authenticateToken, async (req, res) => {
+  const { tableNumber: rawTableNumber } = req.body;
+  if (typeof rawTableNumber !== 'string') {
+    return res.status(400).send({ message: 'Table number must be a string' });
+  }
+
+  const tableNumber = rawTableNumber.trim();
+  if (!tableNumber || tableNumber.length > 10) {
+    return res.status(400).send({ message: 'Table number must be between 1 and 10 characters' });
+  }
+
+  try {
+    const user = await ShopUser.findById(req.userId).select('_id');
+    if (!user) {
+      return res.status(404).send({ message: 'User not found' });
+    }
+
+    const token = crypto.randomBytes(16).toString('hex');
+    const table = await Table.create({
+      owner: req.userId,
+      tableNumber,
+      token,
+    });
+
+    return res.status(201).send({ data: table, message: 'Table created successfully' });
+  } catch (error) {
+    if (error && error.code === 11000) {
+      return res.status(409).send({ message: 'Table number already exists' });
+    }
+    console.error(error);
+    return res.status(500).send({ message: 'Internal Server Error' });
+  }
+});
+
+// Delete a table by ID (owner-scoped)
+app.delete('/tables/:id', authenticateToken, async (req, res) => {
+  const { id } = req.params;
+
+  if (!mongoose.Types.ObjectId.isValid(id)) {
+    return res.status(400).send({ message: 'Invalid table ID' });
+  }
+
+  try {
+    const deletedTable = await Table.findOneAndDelete({ _id: id, owner: req.userId });
+    if (!deletedTable) {
+      return res.status(404).send({ message: 'Table not found' });
+    }
+
+    return res.send({ message: 'Table deleted successfully' });
+  } catch (error) {
+    console.error(error);
+    return res.status(500).send({ message: 'Internal Server Error' });
+  }
+});
+
+// Public customer-safe table menu endpoint
+app.get('/public/table/:token', async (req, res) => {
+  const { token } = req.params;
+  if (!token || !/^[a-f0-9]+$/i.test(token)) {
+    return res.status(400).send({ data: null, message: 'Invalid QR code' });
+  }
+
+  try {
+    const table = await Table.findOne({ token }).lean();
+    if (!table) {
+      return res.status(404).send({ data: null, message: 'Invalid QR code' });
+    }
+
+    const user = await ShopUser.findById(table.owner).select('shopName category menu').lean();
+    if (!user) {
+      return res.status(404).send({ data: null, message: 'Invalid QR code' });
+    }
+
+    return res.send({
+      data: formatPublicMenuData(user, { tableNumber: table.tableNumber }),
+    });
+  } catch (error) {
+    console.error(error);
+    return res.status(500).send({ message: 'Internal Server Error' });
   }
 });
 

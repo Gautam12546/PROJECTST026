@@ -93,5 +93,32 @@ const menuItemSchema = mongoose.Schema({
   shopUserSchema.set('toObject', { transform: stripSensitiveFields });
   
   const ShopUser = mongoose.model('ShopUser', shopUserSchema);
-  
-  module.exports = ShopUser;
+
+  const tableSchema = mongoose.Schema({
+    owner: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'ShopUser',
+      required: true,
+      index: true
+    },
+    tableNumber: {
+      type: String,
+      required: true,
+      trim: true,
+      maxlength: 10
+    },
+    token: {
+      type: String,
+      required: true,
+      unique: true,
+      index: true
+    }
+  }, {
+    timestamps: true
+  });
+
+  tableSchema.index({ owner: 1, tableNumber: 1 }, { unique: true });
+
+  const Table = mongoose.model('Table', tableSchema);
+
+  module.exports = { ShopUser, Table };

@@ -6,6 +6,54 @@ import Loginsign from '../Loginsign';
 import Model from '../Model';
 import Register from '../Register';
 import { useNavigate } from 'react-router-dom';
+import { toast } from 'react-toastify';
+import { SITE_URL } from '../../api';
+
+function parseScannedQr(rawResult) {
+  if (typeof rawResult !== 'string') return null;
+  const trimmed = rawResult.trim();
+  if (!trimmed) return null;
+
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      const allowedOrigins = new Set([window.location.origin]);
+      try {
+        allowedOrigins.add(new URL(SITE_URL).origin);
+      } catch {
+        // Ignore invalid SITE_URL config
+      }
+
+      if (!allowedOrigins.has(parsed.origin)) {
+        return null;
+      }
+
+      const pathname = parsed.pathname.replace(/\/+$/, '');
+
+      const tableMatch = pathname.match(/^\/t\/([a-f0-9]+)$/i);
+      if (tableMatch) return `/t/${tableMatch[1]}`;
+
+      const homeMatch = pathname.match(/^\/home\/([a-f0-9]{24})$/i);
+      if (homeMatch) return `/home/${homeMatch[1]}`;
+
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  const relativeTableMatch = trimmed.match(/^\/t\/([a-f0-9]+)$/i);
+  if (relativeTableMatch) return `/t/${relativeTableMatch[1]}`;
+
+  const relativeHomeMatch = trimmed.match(/^\/home\/([a-f0-9]{24})$/i);
+  if (relativeHomeMatch) return `/home/${relativeHomeMatch[1]}`;
+
+  if (/^[a-f0-9]{24}$/i.test(trimmed)) {
+    return `/home/${trimmed}`;
+  }
+
+  return null;
+}
 
 const Home = () => {
   const navigate = useNavigate();
@@ -48,7 +96,12 @@ const Home = () => {
   const handleScan = (result) => {
     if (result) {
       setShowScanner(false);
-      navigate(`/home/${result}`);
+      const targetPath = parseScannedQr(result);
+      if (targetPath) {
+        navigate(targetPath);
+      } else {
+        toast.error('Invalid QR code');
+      }
     }
   };
 
