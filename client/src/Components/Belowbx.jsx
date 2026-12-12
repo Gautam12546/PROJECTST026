@@ -12,20 +12,21 @@ function Belowbx() {
     const [menuitem, setMenuItems] = useState([]);
     const [userData, setUserData] = useState({});
     const [category, setSelectedCategory] = useState('All');
-    const { id } = useParams();
+    const { id, token } = useParams();
 
     useEffect(() => {
-        api.get(`/public/menu/${id}`)
+        const endpoint = token ? `/public/table/${token}` : `/public/menu/${id}`;
+        api.get(endpoint)
         .then((response) => {
             setUserData(response.data.data);
             setMenuItems(response.data.data.menu);
         })
         .catch((err) => {
             navigate('/');
-            toast.error('Invalid Qr-Code');
+            toast.error('Invalid QR code');
             console.log(err);
         });
-    }, [id]);
+    }, [id, token]);
 
     const handleCategoryClick = (category) => {
         setSelectedCategory(category);
@@ -35,7 +36,7 @@ function Belowbx() {
 
     return (
         <>
-            <Card shopName={userData.shopName} />
+            <Card shopName={userData.shopName} tableNumber={userData.tableNumber} />
            
 
             <div className="grid grid-cols-4 gap-4 flex-wrap">

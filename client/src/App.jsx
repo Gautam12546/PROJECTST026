@@ -21,6 +21,7 @@ function App() {
       <Routes>
         <Route path="/" element={<Home />} />
         <Route path="/home/:id" element={<Belowbx />} />
+        <Route path="/t/:token" element={<Belowbx />} />
         <Route path="/admin" element={<Auth><AdminComponent /></Auth>} />
         {/* <Route path="/cart" element={<Cart button={<Button />}/>} /> */}
         {/* <Route path="/signup" element={<Register />} /> */}

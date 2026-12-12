@@ -4,6 +4,10 @@ export const API_URL = (
   import.meta.env.VITE_API_URL || 'https://restro-27c7.onrender.com'
 ).replace(/\/+$/, '');
 
+export const SITE_URL = (
+  import.meta.env.VITE_SITE_URL || 'https://restro-zeta.vercel.app'
+).replace(/\/+$/, '');
+
 export const api = axios.create({
   baseURL: API_URL,
 });

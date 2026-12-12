@@ -2,6 +2,7 @@ import React, { useEffect, useState, useRef } from 'react';
 import QRCode from 'react-qr-code';
 import { useCookies } from 'react-cookie';
 import jwtDecode from 'jwt-decode';
+import { downloadQrSvgAsPng } from '../utils/qrDownload';
 
 function Qr_code({ setShowModel1 }) {
   const [cookies] = useCookies(['token']);
@@ -16,37 +17,18 @@ function Qr_code({ setShowModel1 }) {
   }, [cookies]);
 
   const handleDownload = () => {
-    const svg = qrCodeRef.current.querySelector('svg');
-    const svgData = new XMLSerializer().serializeToString(svg);
-    const canvas = document.createElement('canvas');
-    const ctx = canvas.getContext('2d');
-    const img = new Image();
-
-    img.onload = () => {
-      canvas.width = img.width;
-      canvas.height = img.height;
-      ctx.drawImage(img, 0, 0);
-      const pngFile = canvas.toDataURL('image/png');
-
-      const downloadLink = document.createElement('a');
-      downloadLink.href = pngFile;
-      downloadLink.download = 'qr-code.png';
-      document.body.appendChild(downloadLink);
-      downloadLink.click();
-      document.body.removeChild(downloadLink);
-    };
-
-    img.src = 'data:image/svg+xml;base64,' + btoa(svgData);
+    const svg = qrCodeRef.current?.querySelector('svg');
+    downloadQrSvgAsPng(svg, { filename: 'qr-code.png' });
   };
 
   return (
-    <> 
+    <>
       <div className='flex justify-end w-full'>
         <button onClick={handleDownload} className='mx-3 py-2 px-3 font-semibold rounded-lg bg-orange-500 my-4'>
           Download
         </button>
       </div>
-       
+
       <div className='w-full h-[80%] flex justify-center items-center' ref={qrCodeRef}>
         <QRCode
           size={300}

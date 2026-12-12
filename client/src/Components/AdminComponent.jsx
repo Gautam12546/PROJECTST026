@@ -10,6 +10,7 @@ import Qr_code from './Qr_code';
 import { useCookies } from 'react-cookie';
 import { api, authConfig } from '../api';
 import CreateCategory from './CreateCategory';
+import TableManager from './TableManager';
 
 
 const AdminComponent = () => {
@@ -20,6 +21,7 @@ const AdminComponent = () => {
   const [showModel, setShowModel] = useState(false);
   const [showModel1, setShowModel1] = useState(false);
   const [showModel2, setShowModel2] = useState(false);
+  const [showTableModal, setShowTableModal] = useState(false);
   const [userData, setUserData] = useState({});
   const [selectedCategory, setSelectedCategory] = useState('All');
   useEffect(() => {
@@ -76,6 +78,12 @@ const model2 = <Model onClose={handleClose2}>
 <CreateCategory setShowModel2={setShowModel2} setChange={setChange} />
 
 </Model>
+
+  const tableModal = (
+    <Model onClose={() => setShowTableModal(false)}>
+      <TableManager setShowTableModal={setShowTableModal} />
+    </Model>
+  );
 
   const handleLogout = () => {
     removeCookie('token', { path: '/' });
@@ -139,6 +147,12 @@ const model2 = <Model onClose={handleClose2}>
                 }}>
                   Get Qr-Code
                 </li>
+                <li className="py-2 px-4 hover:bg-gray-200 cursor-pointer text-black text-lg font-semibold" onClick={() => {
+                  setShowTableModal(true)
+                  toggleMenu()
+                }}>
+                  Table QRs
+                </li>
                 <li className="py-2 px-4 hover:bg-gray-200 cursor-pointer text-black text-lg font-semibold" onClick={handleLogout}>
                   Logout
                 </li>
@@ -162,6 +176,7 @@ const model2 = <Model onClose={handleClose2}>
       {showModel && model}
       {showModel1 && model1}
       {showModel2 && model2}
+      {showTableModal && tableModal}
     </>
   );
 };
