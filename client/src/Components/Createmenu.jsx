@@ -1,8 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import BackButton from './BackButton';
-import axios from 'axios';
+import { api, authConfig } from '../api';
 import { useCookies } from 'react-cookie';
-import jwtDecode from 'jwt-decode';
 import { toast } from 'react-toastify';
 import app from '../../firebase';
 import { getDownloadURL, getStorage, ref, uploadBytes } from 'firebase/storage';
@@ -13,18 +12,11 @@ function Createmenu({ setShowModel, setChange }) {
   const [price, setPrice] = useState('');
   const [category, setCategory] = useState('');
   const [file, setFile] = useState(null);
-  const [value, setValue] = useState('');
-  const [userData,setUserData] = useState({});
+  const [userData, setUserData] = useState({});
 
   useEffect(() => {
     if (cookies.token) {
-      const decodedToken = jwtDecode(cookies.token);
-      setValue(decodedToken.data);
-      axios.get('https://restro-27c7.onrender.com/getdata', {
-        params: {
-          value: decodedToken.data
-        }
-      })
+      api.get('/getdata', authConfig(cookies.token))
       .then((response) => {
         setUserData(response.data.data);
       })
@@ -32,7 +24,7 @@ function Createmenu({ setShowModel, setChange }) {
         console.log(err);
       });
     }
-  }, [cookies]);
+  }, [cookies.token]);
 
   async function handleUpload(e){
       const img = e.target.files[0];
@@ -51,21 +43,21 @@ function Createmenu({ setShowModel, setChange }) {
   function handlemenu(event) {
     event.preventDefault();
     
-    const formData ={
+    const formData = {
       itemname,
       price,
       category,
       file,
-      value
-    }
+    };
 
-    axios.post("https://restro-27c7.onrender.com/addmenu", formData)
+    api.post('/addmenu', formData, authConfig(cookies.token))
     .then((response) => {
       toast.success(response.data.message);
       setChange(prevState => !prevState);
       setShowModel(false);
     })
     .catch((err) => {
+      toast.error(err.response?.data?.message || 'Failed to add item');
       console.log(err);
     });
   }

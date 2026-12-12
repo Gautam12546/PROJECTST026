@@ -1,7 +1,6 @@
-import axios from 'axios';
+import { api, authConfig } from '../api';
 import React from 'react';
 import { useCookies } from 'react-cookie';
-import jwtDecode from 'jwt-decode';
 import { FaMinus } from 'react-icons/fa';
 import { toast } from 'react-toastify';
 
@@ -9,17 +8,13 @@ const FoodCategory = ({ pic, name, onClick, minus, id, setChange}) => {
   const [cookies] = useCookies(['token']);
   
   const handleDelete = (itemId) => {
-    const decodedToken = jwtDecode(cookies.token);
-    axios.delete(`https://restro-27c7.onrender.com/category/${itemId}`, {
-      params: {
-        value: decodedToken.data
-      }
-    })
+    api.delete(`/category/${itemId}`, authConfig(cookies.token))
       .then((response) => {
         toast.success(response.data.message);
         setChange(prevState => !prevState);
       })
       .catch((err) => {
+        toast.error(err.response?.data?.message || 'Failed to delete category');
         console.log(err);
       });
   };

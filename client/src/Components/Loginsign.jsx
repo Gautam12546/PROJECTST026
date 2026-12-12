@@ -2,7 +2,7 @@ import React  from 'react';
 import BackButton from './BackButton';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import axios from 'axios';
+import { api } from '../api';
 import { useCookies } from 'react-cookie';
 import {toast} from 'react-toastify';
 
@@ -22,17 +22,16 @@ const Loginsign = ({setShowModel}) => {
       email,
       password,
     };
-    axios
-      .post("https://restro-27c7.onrender.com/login", data)
+    api
+      .post('/login', data)
       .then((response) => {
         const token = response.data.token;
 
         if (token) {
-          setCookie('token', token);
+          setCookie('token', token, { path: '/' });
           toast.success(response.data.message);
-          navigate("/admin");
-        }
-        else{
+          navigate('/admin');
+        } else {
           toast.error(response.data.message);
         }
       })

@@ -8,8 +8,7 @@ import All from '../assets/All.jpg';
 import Plus from '../assets/Plus.png';
 import Qr_code from './Qr_code';
 import { useCookies } from 'react-cookie';
-import jwtDecode from 'jwt-decode';
-import axios from 'axios';
+import { api, authConfig } from '../api';
 import CreateCategory from './CreateCategory';
 
 
@@ -24,20 +23,14 @@ const AdminComponent = () => {
   const [userData, setUserData] = useState({});
   const [selectedCategory, setSelectedCategory] = useState('All');
   useEffect(() => {
-    const decodedToken = jwtDecode(cookies.token);
-
-    axios.get('https://restro-27c7.onrender.com/getdata', {
-      params: {
-        value: decodedToken.data
-      }
-    })
+    api.get('/getdata', authConfig(cookies.token))
       .then((response) => {
         setUserData(response.data.data);
       })
       .catch((err) => {
         console.log(err);
       });
-  }, [change]);
+  }, [change, cookies.token]);
   const toggleMenu = () => {
     setIsMenuOpen(!isMenuOpen);
   };

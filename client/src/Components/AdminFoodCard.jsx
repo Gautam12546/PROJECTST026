@@ -1,8 +1,7 @@
 import React, { useEffect } from 'react';
 import { FaRegStar, FaTrash } from "react-icons/fa";
 import { useCookies } from 'react-cookie';
-import jwtDecode from 'jwt-decode';
-import axios from 'axios';
+import { api, authConfig } from '../api';
 import { useState } from 'react';
 import { MdOutlineModeEditOutline } from "react-icons/md";
 import Model from './Model';
@@ -16,13 +15,7 @@ function AdminFoodCard({ change, category,setChange }) {
   const [itemId , setItemId] = useState('');
 
   useEffect(() => {
-    const decodedToken = jwtDecode(cookies.token);
-
-    axios.get('https://restro-27c7.onrender.com/menu', {
-      params: {
-        value: decodedToken.data
-      }
-    })
+    api.get('/menu', authConfig(cookies.token))
     .then((response) => {
       setMenuItem(response.data.data);
     })
@@ -35,17 +28,13 @@ function AdminFoodCard({ change, category,setChange }) {
 
 
   const handleDelete = (itemId) => {
-    const decodedToken = jwtDecode(cookies.token);
-    axios.delete(`https://restro-27c7.onrender.com/menu/${itemId}`, {
-      params: {
-        value: decodedToken.data
-      }
-    })
+    api.delete(`/menu/${itemId}`, authConfig(cookies.token))
       .then((response) => {
         toast.success(response.data.message);
         setMenuItem(menuitem.filter(item => item._id !== itemId));
       })
       .catch((err) => {
+        toast.error(err.response?.data?.message || 'Failed to delete item');
         console.log(err);
       });
   };

@@ -1,8 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import BackButton from './BackButton';
-import axios from 'axios';
+import { api, authConfig } from '../api';
 import { useCookies } from 'react-cookie';
-import jwtDecode from 'jwt-decode';
 import { toast } from 'react-toastify';
 import app from '../../firebase';
 import { getDownloadURL, getStorage, ref, uploadBytes } from 'firebase/storage';
@@ -15,31 +14,23 @@ function Editmenu({setShowModel2,itemId,setChange}) {
     const [cookies] = useCookies(['token']);
     const [userData,setUserData] = useState({});
 
-    useEffect(()=>{
-        axios.get('https://restro-27c7.onrender.com/itemdetail', {
-      params: {
-        value: itemId
-      }
-    })
-    .then((response) => {
-        setItemName(response.data.data.productName);
-        setPrice(response.data.data.productPrice);
-        setCategorys(response.data.data.productCategory);
-    })
-    .catch((err) => {
-      console.log(err);
-    });
-    },[itemId]);
+    useEffect(() => {
+      if (!cookies.token || !itemId) return;
+      api.get('/itemdetail', authConfig(cookies.token, { params: { value: itemId } }))
+        .then((response) => {
+          setItemName(response.data.data.productName);
+          setPrice(response.data.data.productPrice);
+          setCategorys(response.data.data.productCategory);
+          setFile(response.data.data.productImage || null);
+        })
+        .catch((err) => {
+          console.log(err);
+        });
+    }, [itemId, cookies.token]);
 
     useEffect(() => {
       if (cookies.token) {
-        const decodedToken = jwtDecode(cookies.token);
-  
-        axios.get('https://restro-27c7.onrender.com/getdata', {
-          params: {
-            value: decodedToken.data
-          }
-        })
+        api.get('/getdata', authConfig(cookies.token))
         .then((response) => {
           setUserData(response.data.data);
         })
@@ -47,7 +38,7 @@ function Editmenu({setShowModel2,itemId,setChange}) {
           console.log(err);
         });
       }
-    }, [cookies]);
+    }, [cookies.token]);
 
     async function handleUpload(e){
       const img = e.target.files[0];
@@ -71,13 +62,14 @@ function Editmenu({setShowModel2,itemId,setChange}) {
           categorys,
           file
         } 
-        axios.put(`https://restro-27c7.onrender.com/menu/${itemId}`, formData)
+        api.put(`/menu/${itemId}`, formData, authConfig(cookies.token))
           .then((response) => {
             toast.success(response.data.message);
             setChange(prevState => !prevState);
             setShowModel2(false);
           })
           .catch((err) => {
+            toast.error(err.response?.data?.message || 'Failed to update item');
             console.log(err);
           });
       };
