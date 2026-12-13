@@ -2,7 +2,10 @@ import React, { useEffect, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { api, createSocket } from '../api';
 import Card from './Card';
+import SlowLoadingNotice from './SlowLoadingNotice';
+import { useSlowLoading } from '../utils/useSlowLoading';
 import {
+  ORDER_STATUSES,
   ORDER_STATUS_BADGE_CLASSES,
   ORDER_STATUS_LABELS,
 } from '../utils/orderStatus';
@@ -15,6 +18,8 @@ function OrderConfirmation() {
   const [errorMessage, setErrorMessage] = useState('');
   const [loading, setLoading] = useState(true);
   const [socketConnected, setSocketConnected] = useState(false);
+
+  const isSlowLoading = useSlowLoading(loading, 5000);
 
   useEffect(() => {
     if (!orderToken) return undefined;
@@ -98,75 +103,121 @@ function OrderConfirmation() {
 
   if (loading) {
     return (
-      <div className='min-h-screen flex items-center justify-center bg-gray-50'>
-        <p className='text-lg text-gray-600'>Loading order details...</p>
+      <div className="min-h-screen bg-[#101010] text-zinc-100 flex flex-col">
+        <Card shopName="Order Status" />
+        <div className="flex-1 flex items-center justify-center p-4">
+          <div className="w-full max-w-lg rounded-3xl bg-[#1B1C1E] border border-white/10 p-6 flex flex-col gap-4">
+            <p className="text-base font-medium text-zinc-300">Loading order details...</p>
+            <SlowLoadingNotice show={isSlowLoading} />
+            <div className="h-28 rounded-2xl bg-[#101010] animate-pulse" />
+          </div>
+        </div>
       </div>
     );
   }
 
   if (errorMessage || !order) {
     return (
-      <div className='min-h-screen flex flex-col items-center justify-center bg-gray-50 p-6 text-center gap-4'>
-        <h2 className='text-2xl font-bold text-black'>{errorMessage || 'Order not found'}</h2>
-        <Link
-          to='/'
-          className='px-5 py-2.5 bg-orange-500 text-white rounded-xl font-semibold'
-        >
-          Go Home
-        </Link>
+      <div className="min-h-screen bg-[#101010] text-zinc-100 flex flex-col">
+        <Card shopName="Order Status" />
+        <div className="flex-1 flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-3xl bg-[#1B1C1E] border border-white/10 p-6 text-center flex flex-col gap-4">
+            <h2 className="text-xl font-bold text-white">{errorMessage || 'Order not found'}</h2>
+            <p className="text-sm text-zinc-400">
+              This order link may be invalid or no longer available.
+            </p>
+            <Link
+              to="/"
+              className="rounded-2xl bg-[#F9671F] px-5 py-3 text-sm font-semibold text-[#101010] hover:brightness-110 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F9671F]"
+            >
+              Go Home
+            </Link>
+          </div>
+        </div>
       </div>
     );
   }
 
+  const currentStepIndex = Math.max(0, ORDER_STATUSES.indexOf(order.status));
+
   return (
-    <div className='min-h-screen bg-gray-50'>
+    <div className="min-h-screen bg-[#101010] text-zinc-100 flex flex-col">
       <Card shopName={order.shopName} tableNumber={order.tableNumber} />
 
-      <div className='max-w-lg mx-auto p-4 my-4'>
-        <div className='bg-white rounded-xl shadow p-5 flex flex-col gap-4'>
-          <div className='flex items-center justify-between flex-wrap gap-2'>
+      <main className="flex-1 w-full max-w-xl mx-auto px-4 sm:px-6 py-6 sm:py-10">
+        <div className="rounded-3xl bg-[#1B1C1E] border border-white/10 p-5 sm:p-7 flex flex-col gap-5 shadow-xl">
+          <div className="flex items-start justify-between flex-wrap gap-3">
             <div>
-              <p className='text-sm text-gray-500'>Order Confirmed</p>
-              <h2 className='text-2xl font-bold text-black'>Order #{order.orderNumber}</h2>
+              <p className="text-xs font-medium uppercase tracking-wider text-zinc-400">
+                Order Confirmed
+              </p>
+              <h2 className="text-2xl font-bold text-white mt-0.5">
+                Order #{order.orderNumber}
+              </h2>
             </div>
             <span
-              className={`px-3 py-1 rounded-full text-sm font-semibold ${
-                ORDER_STATUS_BADGE_CLASSES[order.status] || 'bg-gray-100 text-gray-800'
+              className={`px-3.5 py-1 rounded-full text-xs font-semibold ${
+                ORDER_STATUS_BADGE_CLASSES[order.status] || 'border border-white/15 text-zinc-200'
               }`}
             >
               {ORDER_STATUS_LABELS[order.status] || order.status}
             </span>
           </div>
 
-          <p className='text-sm text-gray-500'>
+          <div className="grid grid-cols-4 gap-2">
+            {ORDER_STATUSES.map((step, idx) => {
+              const isReached = idx <= currentStepIndex;
+              return (
+                <div key={step} className="flex flex-col gap-1.5">
+                  <div
+                    className={`h-1.5 rounded-full transition-colors ${
+                      isReached ? 'bg-[#F9671F]' : 'bg-white/10'
+                    }`}
+                  />
+                  <span
+                    className={`text-[11px] sm:text-xs font-medium text-center ${
+                      isReached ? 'text-white' : 'text-zinc-500'
+                    }`}
+                  >
+                    {ORDER_STATUS_LABELS[step]}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+
+          <p className="text-xs text-zinc-400">
             {order.status === 'served'
               ? 'Your order has been served.'
               : socketConnected
-                ? 'Live status updates connected.'
+                ? 'Connected for live kitchen updates.'
                 : 'Reconnecting for live updates...'}
           </p>
 
-          <div className='border-t border-b py-3 flex flex-col gap-2'>
+          <div className="border-t border-b border-white/10 py-4 flex flex-col gap-2.5">
             {order.items.map((item, idx) => (
-              <div key={idx} className='flex justify-between text-base text-gray-800'>
+              <div key={idx} className="flex justify-between gap-3 text-sm sm:text-base text-zinc-200">
                 <span>
-                  {item.quantity} × {item.name}
+                  <span className="font-semibold text-[#F9671F]">{item.quantity} ×</span>{' '}
+                  {item.name}
                 </span>
-                <span>₹ {(item.price * item.quantity).toFixed(2)}</span>
+                <span className="font-medium text-white shrink-0">
+                  ₹ {(item.price * item.quantity).toFixed(2)}
+                </span>
               </div>
             ))}
           </div>
 
-          <div className='flex flex-col gap-1 text-sm text-gray-700'>
-            <div className='flex justify-between'>
+          <div className="flex flex-col gap-1.5 text-sm text-zinc-400">
+            <div className="flex justify-between">
               <span>Subtotal</span>
-              <span>₹ {Number(order.subtotal).toFixed(2)}</span>
+              <span className="text-zinc-200">₹ {Number(order.subtotal).toFixed(2)}</span>
             </div>
-            <div className='flex justify-between'>
+            <div className="flex justify-between">
               <span>Tax ({order.taxRate}%)</span>
-              <span>₹ {Number(order.tax).toFixed(2)}</span>
+              <span className="text-zinc-200">₹ {Number(order.tax).toFixed(2)}</span>
             </div>
-            <div className='flex justify-between font-bold text-lg text-black pt-1 border-t'>
+            <div className="flex justify-between font-bold text-lg text-white pt-2 mt-1 border-t border-white/10">
               <span>Total</span>
               <span>₹ {Number(order.total).toFixed(2)}</span>
             </div>
@@ -174,12 +225,12 @@ function OrderConfirmation() {
 
           <Link
             to={tableToken ? `/t/${tableToken}` : '/'}
-            className='mt-2 text-center w-full py-2.5 bg-orange-500 text-white rounded-xl font-semibold'
+            className="mt-1 text-center w-full rounded-2xl bg-[#F9671F] px-5 py-3 text-sm sm:text-base font-semibold text-[#101010] hover:brightness-110 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F9671F]"
           >
             {tableToken ? 'Back to Menu' : 'Home'}
           </Link>
         </div>
-      </div>
+      </main>
     </div>
   );
 }

@@ -1,15 +1,19 @@
 import React, { useState } from 'react';
-import BackButton from './BackButton';
 import { useCookies } from 'react-cookie';
-import { api, authConfig } from '../api';
 import { toast } from 'react-toastify';
+import { api, authConfig } from '../api';
 import { useCloudinaryUpload } from '../utils/useCloudinaryUpload';
+import { useSlowLoading } from '../utils/useSlowLoading';
+import BackButton from './BackButton';
 import ImageUploadField from './ImageUploadField';
+import SlowLoadingNotice from './SlowLoadingNotice';
 
 function CreateCategory({ setShowModel2, setChange }) {
   const [itemname, setItemName] = useState('');
   const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState('');
   const [cookies] = useCookies(['token']);
+  const isSlow = useSlowLoading(saving, 5000);
 
   const {
     fileUrl,
@@ -23,21 +27,26 @@ function CreateCategory({ setShowModel2, setChange }) {
     event.preventDefault();
     if (uploading || saving) return;
 
-    const formData = {
-      itemname,
-      file: fileUrl,
-    };
+    if (!itemname.trim()) {
+      const msg = 'Category name is required.';
+      setFormError(msg);
+      toast.error(msg);
+      return;
+    }
 
+    setFormError('');
     setSaving(true);
     api
-      .post('/addcategory', formData, authConfig(cookies.token))
+      .post('/addcategory', { itemname: itemname.trim(), file: fileUrl }, authConfig(cookies.token))
       .then((response) => {
         toast.success(response.data.message);
         setChange((prevState) => !prevState);
         setShowModel2(false);
       })
       .catch((err) => {
-        toast.error(err.response?.data?.message || 'Failed to add category');
+        const msg = err.response?.data?.message || 'Failed to add category';
+        setFormError(msg);
+        toast.error(msg);
         console.log(err);
       })
       .finally(() => {
@@ -46,20 +55,24 @@ function CreateCategory({ setShowModel2, setChange }) {
   }
 
   return (
-    <div className="flex flex-col rounded-xl w-[90%] p-4 my-10 mx-auto bg-orange-500 opacity-90">
-      <div className="flex items-center">
-        <BackButton setShowModel={setShowModel2} destination='/admin' />
-        <h1 className="text-xl font-semibold mx-4">Add New Category</h1>
+    <div className="p-6 text-zinc-100">
+      <div className="flex items-center gap-3 mb-5">
+        <BackButton setShowModel={setShowModel2} destination="" />
+        <h2 className="text-xl font-bold text-white">Add Category</h2>
       </div>
-      <form onSubmit={handlesubmit}>
-        <div className="my-3">
-          <label className="text-xl text-black mx-2">Category Name</label>
+
+      <form onSubmit={handlesubmit} className="flex flex-col gap-4">
+        <div>
+          <label htmlFor="cat-name" className="block text-sm font-medium text-zinc-300 mb-1.5">
+            Category Name
+          </label>
           <input
+            id="cat-name"
             type="text"
             value={itemname}
             onChange={(e) => setItemName(e.target.value)}
-            className="border-2 border-gray-500 px-4 py-[4px] w-full rounded-xl text-lg focus:outline-none"
-            placeholder="Title"
+            className="w-full rounded-2xl border border-white/15 bg-[#101010] px-4 py-2.5 text-base text-zinc-100 placeholder-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F9671F]"
+            placeholder="e.g. Starters"
           />
         </div>
 
@@ -72,10 +85,21 @@ function CreateCategory({ setShowModel2, setChange }) {
           onChange={handleFileChange}
         />
 
+        {formError && (
+          <p
+            role="alert"
+            className="rounded-2xl border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-sm text-red-300"
+          >
+            {formError}
+          </p>
+        )}
+
+        <SlowLoadingNotice show={isSlow} />
+
         <button
           type="submit"
           disabled={uploading || saving || Boolean(uploadError) || !fileUrl}
-          className='p-2 bg-zinc-600 w-full my-5 rounded-2xl text-xl font-semibold text-white hover:bg-zinc-700 disabled:opacity-50 disabled:cursor-not-allowed'
+          className="mt-1 w-full rounded-2xl bg-[#F9671F] px-5 py-3 text-base font-semibold text-[#101010] hover:brightness-110 transition disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F9671F]"
         >
           {uploading ? 'Uploading...' : saving ? 'Saving...' : 'Add Category'}
         </button>

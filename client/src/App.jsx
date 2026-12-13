@@ -1,39 +1,36 @@
-
-
-// import Loginsign from './Components/Loginsign';
-// import Belowbx from './Components/Belowbx'
-// import Card from './Components/Card';
-
-import Profile from './Components/Profile';
-// import UserProfileCard from './Components/UserProfileCard'
-import React from 'react';
-import Loginsign from './Components/Loginsign';
-import Belowbx from './Components/Belowbx'
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-import Cart from './Components/Cart';
-import Button from './Components/Button';
-import AdminComponent from './Components/AdminComponent';
-import Home from './Components/home/Home';
+import React, { lazy, Suspense } from 'react';
+import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import Auth from './Components/Auth';
-import OrderConfirmation from './Components/OrderConfirmation';
-import KitchenDisplay from './Components/KitchenDisplay';
+
+const Home = lazy(() => import('./Components/home/Home'));
+const Belowbx = lazy(() => import('./Components/Belowbx'));
+const OrderConfirmation = lazy(() => import('./Components/OrderConfirmation'));
+const AdminComponent = lazy(() => import('./Components/AdminComponent'));
+const KitchenDisplay = lazy(() => import('./Components/KitchenDisplay'));
+
+function RouteFallback() {
+  return (
+    <div className="min-h-screen bg-[#101010] text-zinc-300 flex items-center justify-center p-6">
+      <p className="text-sm font-medium">Loading...</p>
+    </div>
+  );
+}
+
 function App() {
   return (
     <BrowserRouter>
-      <Routes>
-        <Route path="/" element={<Home />} />
-        <Route path="/home/:id" element={<Belowbx />} />
-        <Route path="/t/:token" element={<Belowbx />} />
-        <Route path="/order/:orderToken" element={<OrderConfirmation />} />
-        <Route path="/admin" element={<Auth><AdminComponent /></Auth>} />
-        <Route path="/kitchen" element={<Auth><KitchenDisplay /></Auth>} />
-        {/* <Route path="/cart" element={<Cart button={<Button />}/>} /> */}
-        {/* <Route path="/signup" element={<Register />} /> */}
-        {/* <Route path="/signup" element={<Loginsign />} /> */}
-        {/* <Route path="/profile" element={<Profile />} /> */}
-      </Routes>
-      </BrowserRouter>
-  )
+      <Suspense fallback={<RouteFallback />}>
+        <Routes>
+          <Route path="/" element={<Home />} />
+          <Route path="/home/:id" element={<Belowbx />} />
+          <Route path="/t/:token" element={<Belowbx />} />
+          <Route path="/order/:orderToken" element={<OrderConfirmation />} />
+          <Route path="/admin" element={<Auth><AdminComponent /></Auth>} />
+          <Route path="/kitchen" element={<Auth><KitchenDisplay /></Auth>} />
+        </Routes>
+      </Suspense>
+    </BrowserRouter>
+  );
 }
 
 export default App;

@@ -1,28 +1,37 @@
-import ReactDOM from "react-dom";
+import React, { useEffect } from 'react';
+import ReactDOM from 'react-dom';
 
+function Model({ onClose, children, maxWidthClass = 'max-w-md' }) {
+  useEffect(() => {
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        onClose?.();
+      }
+    };
 
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [onClose]);
 
-function Model({onClose, children}){
+  const container = document.querySelector('.modal-container');
+  if (!container) return null;
 
-    
-
-
-    //understanding css is key to understand model
-   return ReactDOM.createPortal(
- <div>
-    {/* styling model like making btn right an and giving space .but still hw is fix styling of model make it responsive */}
-        <div className="fixed inset-0 bg-gray-300 opacity-80" onClick={onClose}></div>
-        <div className="inset-60 h-max absolute top-[5%] lg:top-10 lg:w-[30%] lg:left-[35%] w-[100%] left-0"> 
-        {/* <div className="flex flex-col justify-between h-full items-center bg-red-500"> */}
+  return ReactDOM.createPortal(
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm overflow-x-hidden"
+      role="dialog"
+      aria-modal="true"
+      onClick={onClose}
+    >
+      <div
+        className={`w-full ${maxWidthClass} max-h-[90vh] overflow-y-auto overflow-x-hidden rounded-3xl bg-[#1B1C1E] border border-white/10 shadow-2xl`}
+        onClick={(e) => e.stopPropagation()}
+      >
         {children}
-        {/* <div className="flex justify-end items-center"> */}
-        {/* </div> */}
-        {/* </div> */}
-
-        </div>
+      </div>
     </div>,
-    document.querySelector('.modal-container')
-   );
+    container
+  );
 }
 
 export default Model;

@@ -1,9 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { BsArrowLeft } from 'react-icons/bs';
 import { useCookies } from 'react-cookie';
 import jwtDecode from 'jwt-decode';
 import { toast } from 'react-toastify';
 import { api, authConfig, clearTokenCookie, createSocket } from '../api';
+import { useSlowLoading } from '../utils/useSlowLoading';
+import SlowLoadingNotice from './SlowLoadingNotice';
 
 const COLUMNS = [
   { status: 'received', title: 'New', nextStatus: 'preparing', actionLabel: 'Start Cooking' },
@@ -12,9 +15,18 @@ const COLUMNS = [
 ];
 
 const CONNECTION_BADGES = {
-  connected: { label: 'Live', classes: 'bg-green-100 text-green-800' },
-  connecting: { label: 'Connecting', classes: 'bg-yellow-100 text-yellow-800' },
-  reconnecting: { label: 'Reconnecting', classes: 'bg-yellow-100 text-yellow-800' },
+  connected: {
+    label: 'Live',
+    classes: 'border border-emerald-500/35 bg-emerald-500/15 text-emerald-300',
+  },
+  connecting: {
+    label: 'Connecting',
+    classes: 'border border-[#F9671F]/40 bg-[#F9671F]/15 text-[#F9671F]',
+  },
+  reconnecting: {
+    label: 'Reconnecting',
+    classes: 'border border-[#F9671F]/40 bg-[#F9671F]/15 text-[#F9671F]',
+  },
 };
 
 function formatElapsed(createdAt, nowMs) {
@@ -31,9 +43,9 @@ function formatElapsed(createdAt, nowMs) {
 
 function getTimerColorClass(createdAt, nowMs) {
   const diffMin = (nowMs - new Date(createdAt).getTime()) / 60000;
-  if (diffMin >= 20) return 'text-red-600';
-  if (diffMin >= 10) return 'text-amber-600';
-  return 'text-gray-700';
+  if (diffMin >= 20) return 'text-red-400';
+  if (diffMin >= 10) return 'text-[#F9671F]';
+  return 'text-zinc-300';
 }
 
 function upsertActiveOrder(prevOrders, incomingOrder) {
@@ -69,10 +81,13 @@ function KitchenDisplay() {
   const [cookies, , removeCookie] = useCookies(['token']);
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState('');
   const [connectionStatus, setConnectionStatus] = useState('connecting');
   const [soundEnabled, setSoundEnabled] = useState(false);
   const [updatingId, setUpdatingId] = useState(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+
+  const isSlowLoading = useSlowLoading(loading, 5000);
 
   const hasLoadedInitialRef = useRef(false);
   const seenOrderIdsRef = useRef(new Set());
@@ -147,6 +162,7 @@ function KitchenDisplay() {
       .get('/orders', authConfig(cookies.token))
       .then((response) => {
         const list = response.data.data || [];
+        setFetchError('');
 
         if (!hasLoadedInitialRef.current) {
           for (const order of list) {
@@ -172,6 +188,7 @@ function KitchenDisplay() {
         setOrders(mergeActiveOrders(list, recentSocketOrdersRef.current, fetchStartedAt));
       })
       .catch((err) => {
+        setFetchError(err.response?.data?.message || 'Unable to load kitchen orders');
         console.log(err);
       })
       .finally(() => {
@@ -272,6 +289,7 @@ function KitchenDisplay() {
   }, [cookies.token, fetchOrders, handleAuthFailure, playChime]);
 
   const handleAdvanceStatus = (order, nextStatus) => {
+    if (updatingId) return;
     setUpdatingId(order._id);
     api
       .patch(`/orders/${order._id}/status`, { status: nextStatus }, authConfig(cookies.token))
@@ -294,117 +312,139 @@ function KitchenDisplay() {
   const badge = CONNECTION_BADGES[connectionStatus] || CONNECTION_BADGES.reconnecting;
 
   return (
-    <div className='min-h-screen bg-gray-100 flex flex-col'>
-      <header className='bg-orange-500 text-white px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow sticky top-0 z-20'>
-        <div className='flex items-center gap-3'>
-          <Link
-            to='/admin'
-            className='px-3 py-2 bg-white text-black rounded-lg font-semibold text-sm sm:text-base'
-          >
-            Dashboard
-          </Link>
-          <h1 className='text-xl sm:text-2xl font-bold text-black'>Kitchen Display</h1>
-        </div>
+    <div className="min-h-screen bg-[#101010] text-zinc-100 flex flex-col">
+      <header className="sticky top-0 z-30 border-b border-white/10 bg-[#101010]/90 backdrop-blur-md">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 min-h-16 py-2.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <Link
+              to="/admin"
+              className="inline-flex items-center gap-2 min-h-[44px] rounded-2xl border border-white/15 bg-[#1B1C1E] px-3.5 py-2 text-sm font-semibold text-zinc-100 hover:border-white/30 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F9671F]"
+            >
+              <BsArrowLeft className="text-base" />
+              <span>Back to dashboard</span>
+            </Link>
+            <h1 className="text-lg sm:text-xl font-bold text-white">Kitchen Display</h1>
+          </div>
 
-        <div className='flex items-center gap-2 sm:gap-3'>
-          <span className={`px-3 py-1.5 rounded-full text-sm font-semibold ${badge.classes}`}>
-            {badge.label}
-          </span>
-          <button
-            type='button'
-            onClick={handleToggleSound}
-            className={`px-4 py-2 rounded-lg font-semibold text-sm sm:text-base ${
-              soundEnabled ? 'bg-black text-white' : 'bg-white text-black'
-            }`}
-          >
-            {soundEnabled ? 'Sound On' : 'Enable sound'}
-          </button>
+          <div className="flex items-center gap-2.5">
+            <span className={`px-3 py-1 rounded-full text-xs font-semibold ${badge.classes}`}>
+              {badge.label}
+            </span>
+            <button
+              type="button"
+              onClick={handleToggleSound}
+              className={`rounded-2xl px-4 py-2 text-sm font-semibold transition focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F9671F] ${
+                soundEnabled
+                  ? 'bg-[#F9671F] text-[#101010]'
+                  : 'border border-white/15 bg-[#1B1C1E] text-zinc-100 hover:border-white/30'
+              }`}
+            >
+              {soundEnabled ? 'Sound On' : 'Enable sound'}
+            </button>
+          </div>
         </div>
       </header>
 
       {loading ? (
-        <div className='flex-1 flex items-center justify-center'>
-          <p className='text-lg text-gray-600'>Loading kitchen orders...</p>
+        <div className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-8 flex flex-col gap-4">
+          <SlowLoadingNotice show={isSlowLoading} />
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {[1, 2, 3].map((n) => (
+              <div
+                key={n}
+                className="h-72 rounded-3xl bg-[#1B1C1E] border border-white/10 animate-pulse"
+              />
+            ))}
+          </div>
         </div>
       ) : (
-        <main className='flex-1 p-3 sm:p-4 grid grid-cols-1 md:grid-cols-3 gap-4'>
-          {COLUMNS.map((col) => {
-            const colOrders = orders
-              .filter((o) => o.status === col.status)
-              .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+        <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 flex flex-col gap-4">
+          {fetchError && (
+            <p
+              role="alert"
+              className="rounded-2xl border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-sm text-red-300"
+            >
+              {fetchError}
+            </p>
+          )}
 
-            return (
-              <section
-                key={col.status}
-                className='bg-white rounded-xl shadow-sm border border-gray-200 flex flex-col max-h-[calc(100vh-6rem)]'
-              >
-                <div className='px-4 py-3 border-b bg-gray-50 rounded-t-xl flex items-center justify-between'>
-                  <h2 className='text-lg sm:text-xl font-bold text-black'>{col.title}</h2>
-                  <span className='px-2.5 py-0.5 rounded-full bg-orange-100 text-orange-800 font-bold text-sm'>
-                    {colOrders.length}
-                  </span>
-                </div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 flex-1">
+            {COLUMNS.map((col) => {
+              const colOrders = orders
+                .filter((o) => o.status === col.status)
+                .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
 
-                <div className='p-3 flex flex-col gap-3 overflow-y-auto flex-1'>
-                  {colOrders.length === 0 ? (
-                    <p className='text-center text-gray-400 py-8 text-sm'>No orders</p>
-                  ) : (
-                    colOrders.map((order) => {
-                      const displayNum =
-                        order.orderNumber || String(order._id).slice(-6).toUpperCase();
-                      const isUpdating = updatingId === order._id;
+              return (
+                <section
+                  key={col.status}
+                  className="rounded-3xl bg-[#1B1C1E] border border-white/10 flex flex-col md:max-h-[calc(100vh-7rem)]"
+                >
+                  <div className="px-5 py-3.5 border-b border-white/10 flex items-center justify-between">
+                    <h2 className="text-base sm:text-lg font-bold text-white">{col.title}</h2>
+                    <span className="px-2.5 py-0.5 rounded-full border border-[#F9671F]/40 bg-[#F9671F]/15 text-[#F9671F] font-bold text-xs">
+                      {colOrders.length}
+                    </span>
+                  </div>
 
-                      return (
-                        <div
-                          key={order._id}
-                          className='border-2 border-gray-200 rounded-xl p-3 sm:p-4 bg-white flex flex-col gap-3'
-                        >
-                          <div className='flex items-start justify-between gap-2'>
-                            <div>
-                              <h3 className='text-lg sm:text-xl font-bold text-black'>
+                  <div className="p-3.5 flex flex-col gap-3 overflow-y-auto flex-1">
+                    {colOrders.length === 0 ? (
+                      <p className="text-center text-zinc-500 py-8 text-sm">No orders</p>
+                    ) : (
+                      colOrders.map((order) => {
+                        const displayNum =
+                          order.orderNumber || String(order._id).slice(-6).toUpperCase();
+                        const isUpdating = updatingId === order._id;
+
+                        return (
+                          <div
+                            key={order._id}
+                            className="rounded-2xl border border-white/10 bg-[#101010] p-4 flex flex-col gap-3"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <h3 className="text-base sm:text-lg font-bold text-white">
                                 #{displayNum} · Table {order.tableNumber}
                               </h3>
-                            </div>
-                            <span
-                              className={`font-mono text-base sm:text-lg font-bold ${getTimerColorClass(
-                                order.createdAt,
-                                nowMs
-                              )}`}
-                            >
-                              {formatElapsed(order.createdAt, nowMs)}
-                            </span>
-                          </div>
-
-                          <ul className='border-t border-b py-2 flex flex-col gap-1.5'>
-                            {order.items.map((item, idx) => (
-                              <li
-                                key={idx}
-                                className='text-base sm:text-lg font-medium text-gray-900'
+                              <span
+                                className={`font-mono text-sm sm:text-base font-bold shrink-0 ${getTimerColorClass(
+                                  order.createdAt,
+                                  nowMs
+                                )}`}
                               >
-                                <span className='font-bold text-orange-600'>
-                                  {item.quantity} ×
-                                </span>{' '}
-                                {item.name}
-                              </li>
-                            ))}
-                          </ul>
+                                {formatElapsed(order.createdAt, nowMs)}
+                              </span>
+                            </div>
 
-                          <button
-                            type='button'
-                            disabled={isUpdating}
-                            onClick={() => handleAdvanceStatus(order, col.nextStatus)}
-                            className='w-full py-3 px-4 rounded-xl bg-orange-500 hover:bg-orange-600 active:bg-orange-700 text-white font-bold text-base sm:text-lg disabled:opacity-50'
-                          >
-                            {isUpdating ? 'Updating...' : col.actionLabel}
-                          </button>
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-              </section>
-            );
-          })}
+                            <ul className="border-t border-b border-white/10 py-2.5 flex flex-col gap-1.5">
+                              {order.items.map((item, idx) => (
+                                <li
+                                  key={idx}
+                                  className="text-sm sm:text-base font-medium text-zinc-100"
+                                >
+                                  <span className="font-bold text-[#F9671F]">
+                                    {item.quantity} ×
+                                  </span>{' '}
+                                  {item.name}
+                                </li>
+                              ))}
+                            </ul>
+
+                            <button
+                              type="button"
+                              disabled={isUpdating}
+                              onClick={() => handleAdvanceStatus(order, col.nextStatus)}
+                              className="w-full rounded-2xl bg-[#F9671F] py-3 px-4 text-sm sm:text-base font-semibold text-[#101010] hover:brightness-110 transition disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F9671F]"
+                            >
+                              {isUpdating ? 'Updating...' : col.actionLabel}
+                            </button>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </section>
+              );
+            })}
+          </div>
         </main>
       )}
     </div>

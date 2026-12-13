@@ -1,34 +1,25 @@
-import { api, authConfig } from '../api';
 import React from 'react';
-import { useCookies } from 'react-cookie';
-import { FaMinus } from 'react-icons/fa';
-import { toast } from 'react-toastify';
 import MenuImage from './MenuImage';
 
-const FoodCategory = ({ pic, name, onClick, minus, id, setChange}) => {
-  const [cookies] = useCookies(['token']);
-  
-  const handleDelete = (itemId) => {
-    api.delete(`/category/${itemId}`, authConfig(cookies.token))
-      .then((response) => {
-        toast.success(response.data.message);
-        setChange(prevState => !prevState);
-      })
-      .catch((err) => {
-        toast.error(err.response?.data?.message || 'Failed to delete category');
-        console.log(err);
-      });
-  };
-
+const FoodCategory = ({ pic, name, onClick, selected = false }) => {
   return (
-    <div className='relative flex flex-col items-center p-1 cursor-pointer'>
-      <div className='relative'>
-        <MenuImage className='h-16 w-16 rounded-full border-2 border-gray-300 object-cover' src={pic} alt={name || ''} onClick={onClick} />
-      </div>
-      {minus ? <FaMinus className='absolute top-0 right-0 text-black bg-gray-300 rounded-full p-1' size={16} onClick={()=>handleDelete(id)} /> : null}
-      <p className='text-xl text-black'>{name}</p>
-    </div>
+    <button
+      type="button"
+      onClick={onClick}
+      className={`shrink-0 min-h-[44px] flex items-center gap-2.5 rounded-2xl border px-3 py-1.5 text-left transition focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F9671F] ${
+        selected
+          ? 'border-[#F9671F] bg-[#F9671F]/15 text-white'
+          : 'border-white/10 bg-[#1B1C1E] text-zinc-200 hover:border-white/25'
+      }`}
+    >
+      <MenuImage
+        className="h-8 w-8 rounded-xl border border-white/10 object-cover shrink-0"
+        src={pic}
+        alt={name || ''}
+      />
+      <span className="text-sm font-medium whitespace-nowrap">{name}</span>
+    </button>
   );
-}
+};
 
 export default FoodCategory;
