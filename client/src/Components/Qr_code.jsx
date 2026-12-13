@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import QRCode from 'react-qr-code';
 import { useCookies } from 'react-cookie';
 import jwtDecode from 'jwt-decode';
@@ -22,24 +22,42 @@ function Qr_code({ setShowModel1 }) {
   };
 
   return (
-    <>
-      <div className='flex justify-end w-full'>
-        <button onClick={handleDownload} className='mx-3 py-2 px-3 font-semibold rounded-lg bg-orange-500 my-4'>
-          Download
+    <div className="p-6 text-zinc-100 flex flex-col items-center gap-5">
+      <div className="flex items-center justify-between w-full">
+        <div>
+          <h2 className="text-xl font-bold text-white">Shop Menu QR Code</h2>
+          <p className="text-xs text-zinc-400">Customers scan this to browse your menu</p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setShowModel1(false)}
+          className="rounded-2xl border border-white/15 bg-[#101010] px-3.5 py-2 text-sm font-semibold text-zinc-100 hover:border-white/30 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F9671F]"
+        >
+          Close
         </button>
       </div>
 
-      <div className='w-full h-[80%] flex justify-center items-center' ref={qrCodeRef}>
+      <div
+        ref={qrCodeRef}
+        className="bg-white p-4 rounded-2xl inline-flex items-center justify-center"
+      >
         <QRCode
-          size={300}
+          size={240}
           value={value}
-          viewBox={`0 0 256 256`}
+          fgColor="#000000"
+          bgColor="#FFFFFF"
+          viewBox="0 0 256 256"
         />
       </div>
-      <button className='w-full py-3 px-4 bg-orange-500 text-xl rounded-md font-semibold my-5' onClick={() => setShowModel1(false)}>
-        Back
+
+      <button
+        type="button"
+        onClick={handleDownload}
+        className="w-full rounded-2xl bg-[#F9671F] px-5 py-3 text-base font-semibold text-[#101010] hover:brightness-110 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F9671F]"
+      >
+        Download QR PNG
       </button>
-    </>
+    </div>
   );
 }
 

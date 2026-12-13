@@ -1,24 +1,25 @@
 import React, { useEffect, useState } from 'react';
-import FoodCategory from './FoodCategory';
-import AdminFoodCard from './AdminFoodCard';
 import { Link, useNavigate } from 'react-router-dom';
-import Model from './Model';
-import Createmenu from './Createmenu';
-import All from '../assets/All.jpg';
-import Plus from '../assets/Plus.png';
-import Qr_code from './Qr_code';
 import { useCookies } from 'react-cookie';
 import { toast } from 'react-toastify';
 import { api, authConfig } from '../api';
+import All from '../assets/All.jpg';
+import Plus from '../assets/Plus.png';
+import { useSlowLoading } from '../utils/useSlowLoading';
+import AdminFoodCard from './AdminFoodCard';
 import CreateCategory from './CreateCategory';
-import TableManager from './TableManager';
+import Createmenu from './Createmenu';
+import FoodCategory from './FoodCategory';
+import Model from './Model';
 import OrdersManager from './OrdersManager';
-
+import Qr_code from './Qr_code';
+import SlowLoadingNotice from './SlowLoadingNotice';
+import TableManager from './TableManager';
 
 const AdminComponent = () => {
   const navigate = useNavigate();
   const [change, setChange] = useState(false);
-  const [cookies, setCookie, removeCookie] = useCookies(['token']);
+  const [cookies, , removeCookie] = useCookies(['token']);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [showModel, setShowModel] = useState(false);
   const [showModel1, setShowModel1] = useState(false);
@@ -27,78 +28,44 @@ const AdminComponent = () => {
   const [showTaxModal, setShowTaxModal] = useState(false);
   const [activeTab, setActiveTab] = useState('menu');
   const [taxRateInput, setTaxRateInput] = useState('5');
+  const [savingTax, setSavingTax] = useState(false);
+  const [taxError, setTaxError] = useState('');
+  const [loadingUser, setLoadingUser] = useState(true);
   const [userData, setUserData] = useState({});
   const [selectedCategory, setSelectedCategory] = useState('All');
+
+  const isSlowLoading = useSlowLoading(loadingUser || savingTax, 5000);
+
   useEffect(() => {
-    api.get('/getdata', authConfig(cookies.token))
+    setLoadingUser(true);
+    api
+      .get('/getdata', authConfig(cookies.token))
       .then((response) => {
-        setUserData(response.data.data);
+        setUserData(response.data.data || {});
         setTaxRateInput(String(response.data.data?.taxRate ?? 5));
       })
       .catch((err) => {
         console.log(err);
+      })
+      .finally(() => {
+        setLoadingUser(false);
       });
   }, [change, cookies.token]);
-  const toggleMenu = () => {
-    setIsMenuOpen(!isMenuOpen);
-  };
-
-  const hanldeClick = () => {
-    setShowModel(true);
-  }
-  const handleClose = () => {
-    setShowModel(false);
-  }
-
-  const hanldeClick1 = () => {
-    setShowModel1(true);
-  }
-  const handleClose1 = () => {
-    setShowModel1(false);
-  }
-
-  const hanldeClick2 = () => {
-    setShowModel2(true);
-  }
-  const handleClose2 = () => {
-    setShowModel2(false);
-  }
-
-  
-
-  const model = <Model onClose={handleClose}>
-
-    <Createmenu setShowModel={setShowModel} setChange={setChange} />
-
-  </Model>
-
-  const model1 = <Model onClose={handleClose1}>
-
-    <Qr_code setShowModel1={setShowModel1} />
-
-  </Model>
-
-
-const model2 = <Model onClose={handleClose2}>
-
-<CreateCategory setShowModel2={setShowModel2} setChange={setChange} />
-
-</Model>
-
-  const tableModal = (
-    <Model onClose={() => setShowTableModal(false)}>
-      <TableManager setShowTableModal={setShowTableModal} />
-    </Model>
-  );
 
   const handleTaxSubmit = (e) => {
     e.preventDefault();
+    if (savingTax) return;
+
     const parsed = Number(taxRateInput);
     if (!Number.isFinite(parsed) || parsed < 0 || parsed > 100) {
-      toast.error('Tax rate must be between 0 and 100');
+      const msg = 'Tax rate must be between 0 and 100';
+      setTaxError(msg);
+      toast.error(msg);
       return;
     }
 
+    setTaxError('');
+    setSavingTax(true);
     api
       .put('/shop/tax-rate', { taxRate: parsed }, authConfig(cookies.token))
       .then((response) => {
@@ -107,183 +74,335 @@ const model2 = <Model onClose={handleClose2}>
         setShowTaxModal(false);
       })
       .catch((err) => {
-        toast.error(err.response?.data?.message || 'Failed to update tax rate');
+        const msg = err.response?.data?.message || 'Failed to update tax rate';
+        setTaxError(msg);
+        toast.error(msg);
         console.log(err);
+      })
+      .finally(() => {
+        setSavingTax(false);
       });
   };
-
-  const taxModal = (
-    <Model onClose={() => setShowTaxModal(false)}>
-      <div className="bg-white rounded-xl p-5 mx-auto w-[90%] shadow-lg">
-        <h2 className="text-xl font-bold text-black mb-3">Shop Tax Rate (%)</h2>
-        <form onSubmit={handleTaxSubmit} className="flex flex-col gap-3">
-          <input
-            type="number"
-            min="0"
-            max="100"
-            step="0.01"
-            value={taxRateInput}
-            onChange={(e) => setTaxRateInput(e.target.value)}
-            className="border-2 border-gray-300 rounded-lg px-3 py-2 text-black text-lg focus:outline-none"
-          />
-          <div className="flex gap-2">
-            <button
-              type="submit"
-              className="flex-1 py-2 bg-orange-500 text-white rounded-lg font-semibold"
-            >
-              Save
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowTaxModal(false)}
-              className="flex-1 py-2 bg-gray-200 text-black rounded-lg font-semibold"
-            >
-              Cancel
-            </button>
-          </div>
-        </form>
-      </div>
-    </Model>
-  );
 
   const handleLogout = () => {
     removeCookie('token', { path: '/' });
     navigate('/');
   };
 
-  const handleCategoryClick = (category) => {
-    setSelectedCategory(category);
-  };
-
   return (
-    <>
-      <div className="flex items-center justify-between bg-orange-500 text-white p-3 mb-2">
-        
-       
-          <div className="flex items-center">
-            <img
-              src="https://images.pexels.com/photos/5560518/pexels-photo-5560518.jpeg?auto=compress&cs=tinysrgb&w=1260&h=750&dpr=1" // Replace with your logo URL
-              alt="Account Logo"
-              className="w-12 h-12 mr-2 rounded-full"
-            />
-
-          </div>
-        
-
-        <span className="font-semibold text-2xl italic text-black">{userData.shopName
-        }</span>
-        
-        <div className="relative">
-
-          <button onClick={toggleMenu} className="focus:outline-none text-black">
-            <svg
-              className="w-9 h-9"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-              xmlns="http://www.w3.org/2000/svg"
+    <div className="min-h-screen bg-[#101010] text-zinc-100">
+      <header className="sticky top-0 z-30 border-b border-white/10 bg-[#101010]/90 backdrop-blur-md">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <Link
+              to="/"
+              className="h-8 w-8 rounded-xl bg-[#F9671F] text-[#101010] inline-flex items-center justify-center font-extrabold text-base shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F9671F]"
+              aria-label="Restro Home"
             >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth="2"
-                d="M4 6h16M4 12h16M4 18h16"
-              />
-            </svg>
-          </button>
+              R
+            </Link>
+            <div className="min-w-0">
+              <h1 className="text-base sm:text-lg font-bold text-white truncate">
+                {userData.shopName || 'Owner Dashboard'}
+              </h1>
+            </div>
+          </div>
 
-          
-          {isMenuOpen && (
-            <div className="absolute right-[-12px] mt-4 w-48 bg-gray-100 border rounded shadow-lg z-10">
-              <ul className='flex flex-col items-center'>
-                <li className="py-2 px-4 hover:bg-gray-200 cursor-pointer text-black text-lg font-semibold" onClick={() => {
-                  hanldeClick()
-                  toggleMenu()
-                }}>
-                  Add Menu
-                </li>
-                <li className="py-2 px-4 hover:bg-gray-200 cursor-pointer text-black text-lg font-semibold" onClick={() => {
-                  hanldeClick1()
-                  toggleMenu()
-                }}>
-                  Get Qr-Code
-                </li>
-                <li className="py-2 px-4 hover:bg-gray-200 cursor-pointer text-black text-lg font-semibold" onClick={() => {
-                  setShowTableModal(true)
-                  toggleMenu()
-                }}>
-                  Table QRs
-                </li>
-                <li className="py-2 px-4 hover:bg-gray-200 cursor-pointer text-black text-lg font-semibold" onClick={() => {
-                  setShowTaxModal(true)
-                  toggleMenu()
-                }}>
-                  Tax Rate ({userData.taxRate ?? 5}%)
-                </li>
-                <li className="py-2 px-4 hover:bg-gray-200 cursor-pointer text-black text-lg font-semibold">
-                  <Link to="/kitchen" onClick={toggleMenu} className="block w-full text-center">
+          <div className="flex items-center gap-2">
+            <Link
+              to="/kitchen"
+              className="hidden sm:inline-flex items-center rounded-2xl bg-[#F9671F] px-4 py-2 text-sm font-semibold text-[#101010] hover:brightness-110 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F9671F]"
+            >
+              Kitchen Display
+            </Link>
+
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setIsMenuOpen((prev) => !prev)}
+                aria-expanded={isMenuOpen}
+                aria-label="Dashboard menu"
+                className="rounded-2xl border border-white/15 bg-[#1B1C1E] p-2.5 text-zinc-100 hover:border-white/30 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F9671F]"
+              >
+                <svg
+                  className="w-5 h-5"
+                  fill="none"
+                  stroke="currentColor"
+                  viewBox="0 0 24 24"
+                  xmlns="http://www.w3.org/2000/svg"
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth="2"
+                    d="M4 6h16M4 12h16M4 18h16"
+                  />
+                </svg>
+              </button>
+
+              {isMenuOpen && (
+                <div className="absolute right-0 mt-2 w-56 rounded-2xl border border-white/15 bg-[#1B1C1E] shadow-2xl py-2 z-40">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowModel(true);
+                      setIsMenuOpen(false);
+                    }}
+                    className="w-full text-left px-4 py-2.5 text-sm font-medium text-zinc-100 hover:bg-white/5 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F9671F]"
+                  >
+                    Add Menu
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowModel2(true);
+                      setIsMenuOpen(false);
+                    }}
+                    className="w-full text-left px-4 py-2.5 text-sm font-medium text-zinc-100 hover:bg-white/5 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F9671F]"
+                  >
+                    Add Category
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowModel1(true);
+                      setIsMenuOpen(false);
+                    }}
+                    className="w-full text-left px-4 py-2.5 text-sm font-medium text-zinc-100 hover:bg-white/5 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F9671F]"
+                  >
+                    Get QR Code
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowTableModal(true);
+                      setIsMenuOpen(false);
+                    }}
+                    className="w-full text-left px-4 py-2.5 text-sm font-medium text-zinc-100 hover:bg-white/5 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F9671F]"
+                  >
+                    Table QRs
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTaxError('');
+                      setShowTaxModal(true);
+                      setIsMenuOpen(false);
+                    }}
+                    className="w-full text-left px-4 py-2.5 text-sm font-medium text-zinc-100 hover:bg-white/5 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F9671F]"
+                  >
+                    Tax Rate ({userData.taxRate ?? 5}%)
+                  </button>
+                  <Link
+                    to="/kitchen"
+                    onClick={() => setIsMenuOpen(false)}
+                    className="block w-full text-left px-4 py-2.5 text-sm font-medium text-[#F9671F] hover:bg-white/5 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F9671F]"
+                  >
                     Kitchen Display
                   </Link>
-                </li>
-                <li className="py-2 px-4 hover:bg-gray-200 cursor-pointer text-black text-lg font-semibold" onClick={handleLogout}>
-                  Logout
-                </li>
-               
-              </ul>
+                  <div className="my-1 border-t border-white/10" />
+                  <button
+                    type="button"
+                    onClick={handleLogout}
+                    className="w-full text-left px-4 py-2.5 text-sm font-medium text-red-300 hover:bg-white/5 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F9671F]"
+                  >
+                    Logout
+                  </button>
+                </div>
+              )}
             </div>
-          )}
-
-        </div>
-      </div>
-      <div className="flex justify-center gap-3 px-4 mb-3">
-        <button
-          type="button"
-          onClick={() => setActiveTab('menu')}
-          className={`px-5 py-2 rounded-full font-semibold ${
-            activeTab === 'menu' ? 'bg-orange-500 text-white' : 'bg-gray-200 text-black'
-          }`}
-        >
-          Menu
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('orders')}
-          className={`px-5 py-2 rounded-full font-semibold ${
-            activeTab === 'orders' ? 'bg-orange-500 text-white' : 'bg-gray-200 text-black'
-          }`}
-        >
-          Orders
-        </button>
-        <Link
-          to="/kitchen"
-          className="px-5 py-2 rounded-full font-semibold bg-black text-white"
-        >
-          Kitchen Display
-        </Link>
-      </div>
-
-      {activeTab === 'menu' ? (
-        <>
-          <div className="grid grid-cols-4 gap-4 flex-wrap">
-            <FoodCategory pic={All} name='All' minus={false} onClick={() => handleCategoryClick('All')} />
-            {userData.category && userData.category.slice().reverse().map((category, index) => (
-              <FoodCategory key={index} pic={category.categoryImage} name={category.categoryName} minus={true} id={category._id} setChange={setChange} onClick={() => handleCategoryClick(category.categoryName)} />
-            ))}
-            <FoodCategory pic={Plus} name='Add' minus={false} onClick={() => {hanldeClick2()}}/>
           </div>
-          <hr />
+        </div>
+      </header>
 
-          <AdminFoodCard change={change} category={selectedCategory} setChange={setChange}/>
-        </>
-      ) : (
-        <OrdersManager />
+      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-5 flex flex-col gap-5">
+        <SlowLoadingNotice show={isSlowLoading} />
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="inline-flex rounded-2xl border border-white/10 bg-[#1B1C1E] p-1 gap-1">
+            <button
+              type="button"
+              onClick={() => setActiveTab('menu')}
+              className={`px-4 py-2 rounded-xl text-sm font-semibold transition focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F9671F] ${
+                activeTab === 'menu'
+                  ? 'bg-[#F9671F] text-[#101010]'
+                  : 'text-zinc-300 hover:text-white'
+              }`}
+            >
+              Menu
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('orders')}
+              className={`px-4 py-2 rounded-xl text-sm font-semibold transition focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F9671F] ${
+                activeTab === 'orders'
+                  ? 'bg-[#F9671F] text-[#101010]'
+                  : 'text-zinc-300 hover:text-white'
+              }`}
+            >
+              Orders
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowModel(true)}
+              className="rounded-2xl bg-[#F9671F] px-4 py-2 text-sm font-semibold text-[#101010] hover:brightness-110 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F9671F]"
+            >
+              + Add Menu
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowModel2(true)}
+              className="rounded-2xl border border-white/15 bg-[#1B1C1E] px-3.5 py-2 text-sm font-medium text-zinc-200 hover:border-white/30 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F9671F]"
+            >
+              + Category
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowTableModal(true)}
+              className="rounded-2xl border border-white/15 bg-[#1B1C1E] px-3.5 py-2 text-sm font-medium text-zinc-200 hover:border-white/30 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F9671F]"
+            >
+              Table QRs
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowModel1(true)}
+              className="rounded-2xl border border-white/15 bg-[#1B1C1E] px-3.5 py-2 text-sm font-medium text-zinc-200 hover:border-white/30 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F9671F]"
+            >
+              Get QR
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setTaxError('');
+                setShowTaxModal(true);
+              }}
+              className="rounded-2xl border border-white/15 bg-[#1B1C1E] px-3.5 py-2 text-sm font-medium text-zinc-200 hover:border-white/30 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F9671F]"
+            >
+              Tax {userData.taxRate ?? 5}%
+            </button>
+            <Link
+              to="/kitchen"
+              className="sm:hidden rounded-2xl border border-[#F9671F]/40 bg-[#F9671F]/15 px-3.5 py-2 text-sm font-semibold text-[#F9671F] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F9671F]"
+            >
+              Kitchen
+            </Link>
+          </div>
+        </div>
+
+        {activeTab === 'menu' ? (
+          <>
+            <div className="flex items-center gap-2.5 overflow-x-auto pb-3 border-b border-white/10">
+              <FoodCategory
+                pic={All}
+                name="All"
+                minus={false}
+                selected={selectedCategory === 'All'}
+                onClick={() => setSelectedCategory('All')}
+              />
+              {userData.category &&
+                userData.category.slice().reverse().map((cat, index) => (
+                  <FoodCategory
+                    key={cat._id || index}
+                    pic={cat.categoryImage}
+                    name={cat.categoryName}
+                    minus={true}
+                    id={cat._id}
+                    setChange={setChange}
+                    selected={selectedCategory === cat.categoryName}
+                    onClick={() => setSelectedCategory(cat.categoryName)}
+                  />
+                ))}
+              <FoodCategory
+                pic={Plus}
+                name="Add"
+                minus={false}
+                onClick={() => setShowModel2(true)}
+              />
+            </div>
+
+            <AdminFoodCard
+              change={change}
+              category={selectedCategory}
+              setChange={setChange}
+            />
+          </>
+        ) : (
+          <OrdersManager />
+        )}
+      </main>
+
+      {showModel && (
+        <Model onClose={() => setShowModel(false)}>
+          <Createmenu setShowModel={setShowModel} setChange={setChange} />
+        </Model>
       )}
-      {showModel && model}
-      {showModel1 && model1}
-      {showModel2 && model2}
-      {showTableModal && tableModal}
-      {showTaxModal && taxModal}
-    </>
+
+      {showModel1 && (
+        <Model onClose={() => setShowModel1(false)}>
+          <Qr_code setShowModel1={setShowModel1} />
+        </Model>
+      )}
+
+      {showModel2 && (
+        <Model onClose={() => setShowModel2(false)}>
+          <CreateCategory setShowModel2={setShowModel2} setChange={setChange} />
+        </Model>
+      )}
+
+      {showTableModal && (
+        <Model onClose={() => setShowTableModal(false)} maxWidthClass="max-w-2xl">
+          <TableManager setShowTableModal={setShowTableModal} />
+        </Model>
+      )}
+
+      {showTaxModal && (
+        <Model onClose={() => setShowTaxModal(false)}>
+          <div className="p-6 text-zinc-100">
+            <h2 className="text-xl font-bold text-white mb-1">Shop Tax Rate (%)</h2>
+            <p className="text-sm text-zinc-400 mb-4">Applied to new table orders</p>
+            <form onSubmit={handleTaxSubmit} className="flex flex-col gap-3">
+              <input
+                type="number"
+                min="0"
+                max="100"
+                step="0.01"
+                value={taxRateInput}
+                onChange={(e) => setTaxRateInput(e.target.value)}
+                className="w-full rounded-2xl border border-white/15 bg-[#101010] px-4 py-2.5 text-base text-zinc-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F9671F]"
+              />
+              {taxError && (
+                <p
+                  role="alert"
+                  className="rounded-2xl border border-red-500/30 bg-red-500/10 px-4 py-2 text-xs text-red-300"
+                >
+                  {taxError}
+                </p>
+              )}
+              <SlowLoadingNotice show={isSlowLoading} />
+              <div className="flex gap-2.5 mt-1">
+                <button
+                  type="submit"
+                  disabled={savingTax}
+                  className="flex-1 rounded-2xl bg-[#F9671F] px-4 py-2.5 text-sm font-semibold text-[#101010] hover:brightness-110 transition disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F9671F]"
+                >
+                  {savingTax ? 'Saving...' : 'Save'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowTaxModal(false)}
+                  className="flex-1 rounded-2xl border border-white/15 bg-[#101010] px-4 py-2.5 text-sm font-semibold text-zinc-200 hover:border-white/30 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F9671F]"
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          </div>
+        </Model>
+      )}
+    </div>
   );
 };
 

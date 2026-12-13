@@ -5,23 +5,36 @@ import { FaTrash } from 'react-icons/fa';
 import { toast } from 'react-toastify';
 import { api, authConfig, SITE_URL } from '../api';
 import { downloadQrSvgAsPng } from '../utils/qrDownload';
+import { useSlowLoading } from '../utils/useSlowLoading';
+import SlowLoadingNotice from './SlowLoadingNotice';
 
 function TableManager({ setShowTableModal }) {
   const [cookies] = useCookies(['token']);
   const [tables, setTables] = useState([]);
   const [tableNumber, setTableNumber] = useState('');
-  const [loading, setLoading] = useState(false);
+  const [loadingTables, setLoadingTables] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState(null);
+  const [errorMessage, setErrorMessage] = useState('');
   const qrRefs = useRef({});
+  const isSlow = useSlowLoading(loadingTables || saving, 5000);
 
   const fetchTables = () => {
+    setLoadingTables(true);
+    setErrorMessage('');
     api
       .get('/tables', authConfig(cookies.token))
       .then((response) => {
         setTables(response.data.data || []);
       })
       .catch((err) => {
-        toast.error(err.response?.data?.message || 'Failed to load tables');
+        const msg = err.response?.data?.message || 'Failed to load tables';
+        setErrorMessage(msg);
+        toast.error(msg);
         console.log(err);
+      })
+      .finally(() => {
+        setLoadingTables(false);
       });
   };
 
@@ -33,13 +46,18 @@ function TableManager({ setShowTableModal }) {
 
   const handleAddTable = (event) => {
     event.preventDefault();
+    if (saving) return;
+
     const trimmed = tableNumber.trim();
     if (!trimmed || trimmed.length > 10) {
-      toast.error('Table number must be between 1 and 10 characters');
+      const msg = 'Table number must be between 1 and 10 characters';
+      setErrorMessage(msg);
+      toast.error(msg);
       return;
     }
 
-    setLoading(true);
+    setErrorMessage('');
+    setSaving(true);
     api
       .post('/tables', { tableNumber: trimmed }, authConfig(cookies.token))
       .then((response) => {
@@ -48,20 +66,24 @@ function TableManager({ setShowTableModal }) {
         setTableNumber('');
       })
       .catch((err) => {
-        toast.error(err.response?.data?.message || 'Failed to add table');
+        const msg = err.response?.data?.message || 'Failed to add table';
+        setErrorMessage(msg);
+        toast.error(msg);
         console.log(err);
       })
       .finally(() => {
-        setLoading(false);
+        setSaving(false);
       });
   };
 
   const handleDeleteTable = (table) => {
+    if (deletingId) return;
     const confirmed = window.confirm(
       `Delete Table ${table.tableNumber}? Its printed QR code will stop working.`
     );
     if (!confirmed) return;
 
+    setDeletingId(table._id);
     api
       .delete(`/tables/${table._id}`, authConfig(cookies.token))
       .then((response) => {
@@ -71,6 +93,9 @@ function TableManager({ setShowTableModal }) {
       .catch((err) => {
         toast.error(err.response?.data?.message || 'Failed to delete table');
         console.log(err);
+      })
+      .finally(() => {
+        setDeletingId(null);
       });
   };
 
@@ -84,63 +109,84 @@ function TableManager({ setShowTableModal }) {
   };
 
   return (
-    <div className='bg-white rounded-xl p-4 mx-auto w-[92%] max-h-[85vh] overflow-y-auto shadow-lg'>
-      <div className='flex items-center justify-between mb-4'>
-        <h2 className='text-xl font-bold text-black'>Table QR Codes</h2>
+    <div className="p-6 text-zinc-100">
+      <div className="flex items-center justify-between gap-3 mb-5">
+        <div>
+          <h2 className="text-xl font-bold text-white">Table QR Codes</h2>
+          <p className="text-xs text-zinc-400">Create and download per-table ordering QRs</p>
+        </div>
         <button
-          type='button'
+          type="button"
           onClick={() => setShowTableModal(false)}
-          className='px-3 py-1 bg-orange-500 text-white rounded-md font-semibold'
+          className="rounded-2xl border border-white/15 bg-[#101010] px-3.5 py-2 text-sm font-semibold text-zinc-100 hover:border-white/30 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F9671F]"
         >
-          Back
+          Close
         </button>
       </div>
 
-      <form onSubmit={handleAddTable} className='flex gap-2 mb-4'>
+      <form onSubmit={handleAddTable} className="flex flex-col sm:flex-row gap-2.5 mb-4">
         <input
-          type='text'
+          type="text"
           value={tableNumber}
           maxLength={10}
           onChange={(e) => setTableNumber(e.target.value)}
-          placeholder='Table number (max 10 chars)'
-          className='flex-1 border-2 border-gray-300 rounded-lg px-3 py-2 text-black focus:outline-none'
+          placeholder="Table number (max 10 chars)"
+          className="flex-1 rounded-2xl border border-white/15 bg-[#101010] px-4 py-2.5 text-base text-zinc-100 placeholder-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F9671F]"
         />
         <button
-          type='submit'
-          disabled={loading}
-          className='px-4 py-2 bg-orange-500 text-white rounded-lg font-semibold disabled:opacity-50'
+          type="submit"
+          disabled={saving}
+          className="rounded-2xl bg-[#F9671F] px-5 py-2.5 text-sm font-semibold text-[#101010] hover:brightness-110 transition disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F9671F]"
         >
-          Add
+          {saving ? 'Adding...' : 'Add Table'}
         </button>
       </form>
 
-      {tables.length === 0 ? (
-        <p className='text-center text-gray-500 py-6'>No tables added yet.</p>
+      {errorMessage && (
+        <p
+          role="alert"
+          className="mb-4 rounded-2xl border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-sm text-red-300"
+        >
+          {errorMessage}
+        </p>
+      )}
+
+      <SlowLoadingNotice show={isSlow} className="mb-4" />
+
+      {loadingTables ? (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 py-4">
+          {[1, 2].map((n) => (
+            <div key={n} className="h-56 rounded-2xl bg-[#101010] border border-white/10 animate-pulse" />
+          ))}
+        </div>
+      ) : tables.length === 0 ? (
+        <p className="text-center text-zinc-400 text-sm py-8">No tables added yet.</p>
       ) : (
-        <div className='grid grid-cols-1 sm:grid-cols-2 gap-4'>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           {tables.map((table) => {
             const qrUrl = `${SITE_URL}/t/${table.token}`;
             return (
               <div
                 key={table._id}
-                className='border rounded-lg p-3 flex flex-col items-center gap-2 bg-gray-50'
+                className="rounded-2xl border border-white/10 bg-[#101010] p-4 flex flex-col items-center gap-3"
               >
-                <div className='flex items-center justify-between w-full'>
-                  <span className='font-bold text-lg text-black'>
+                <div className="flex items-center justify-between w-full">
+                  <span className="font-bold text-base text-white">
                     Table {table.tableNumber}
                   </span>
                   <button
-                    type='button'
+                    type="button"
+                    disabled={deletingId === table._id}
                     onClick={() => handleDeleteTable(table)}
                     aria-label={`Delete Table ${table.tableNumber}`}
-                    className='text-red-600 hover:text-red-800 p-1'
+                    className="rounded-xl border border-white/10 p-1.5 text-red-300 hover:border-red-400/50 disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F9671F]"
                   >
-                    <FaTrash />
+                    <FaTrash size={14} />
                   </button>
                 </div>
 
                 <div
-                  className='bg-white p-2 rounded'
+                  className="bg-white p-3 rounded-2xl"
                   ref={(el) => {
                     if (el) {
                       qrRefs.current[table._id] = el;
@@ -149,13 +195,19 @@ function TableManager({ setShowTableModal }) {
                     }
                   }}
                 >
-                  <QRCode size={160} value={qrUrl} viewBox='0 0 256 256' />
+                  <QRCode
+                    size={150}
+                    value={qrUrl}
+                    fgColor="#000000"
+                    bgColor="#FFFFFF"
+                    viewBox="0 0 256 256"
+                  />
                 </div>
 
                 <button
-                  type='button'
+                  type="button"
                   onClick={() => handleDownload(table)}
-                  className='w-full py-1.5 px-3 bg-orange-500 text-white rounded-md font-semibold'
+                  className="w-full rounded-2xl bg-[#F9671F] px-3 py-2 text-sm font-semibold text-[#101010] hover:brightness-110 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F9671F]"
                 >
                   Download QR
                 </button>
