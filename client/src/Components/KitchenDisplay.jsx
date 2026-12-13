@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { BsArrowLeft } from 'react-icons/bs';
 import { useCookies } from 'react-cookie';
 import jwtDecode from 'jwt-decode';
 import { toast } from 'react-toastify';
@@ -317,9 +318,10 @@ function KitchenDisplay() {
           <div className="flex items-center gap-3">
             <Link
               to="/admin"
-              className="rounded-2xl border border-white/15 bg-[#1B1C1E] px-3.5 py-2 text-sm font-semibold text-zinc-100 hover:border-white/30 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F9671F]"
+              className="inline-flex items-center gap-2 min-h-[44px] rounded-2xl border border-white/15 bg-[#1B1C1E] px-3.5 py-2 text-sm font-semibold text-zinc-100 hover:border-white/30 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F9671F]"
             >
-              Dashboard
+              <BsArrowLeft className="text-base" />
+              <span>Back to dashboard</span>
             </Link>
             <h1 className="text-lg sm:text-xl font-bold text-white">Kitchen Display</h1>
           </div>
