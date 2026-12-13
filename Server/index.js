@@ -64,42 +64,93 @@ function sanitizeUser(user) {
   return obj;
 }
 
-const ORDER_RATE_WINDOW_MS = 60 * 1000;
-const ORDER_RATE_MAX_REQUESTS = 10;
-const orderRateHits = new Map();
+function createRateLimiter({ windowMs, maxRequests, keyFn, message }) {
+  const hits = new Map();
 
-function orderRateLimiter(req, res, next) {
-  const now = Date.now();
-  const tableToken =
-    typeof req.body?.token === 'string' ? req.body.token.trim().toLowerCase() : 'unknown';
-  const ip = req.ip || 'unknown';
-  const key = `${ip}:${tableToken}`;
+  return (req, res, next) => {
+    const now = Date.now();
+    const key = keyFn(req);
 
-  if (orderRateHits.size > 1000) {
-    for (const [entryKey, timestamps] of orderRateHits.entries()) {
-      const fresh = timestamps.filter((ts) => now - ts < ORDER_RATE_WINDOW_MS);
-      if (fresh.length === 0) {
-        orderRateHits.delete(entryKey);
-      } else {
-        orderRateHits.set(entryKey, fresh);
+    if (hits.size > 1000) {
+      for (const [entryKey, timestamps] of hits.entries()) {
+        const fresh = timestamps.filter((ts) => now - ts < windowMs);
+        if (fresh.length === 0) {
+          hits.delete(entryKey);
+        } else {
+          hits.set(entryKey, fresh);
+        }
       }
     }
-  }
 
-  const recent = (orderRateHits.get(key) || []).filter(
-    (ts) => now - ts < ORDER_RATE_WINDOW_MS
-  );
-  if (recent.length >= ORDER_RATE_MAX_REQUESTS) {
-    const retryAfterSec = Math.ceil((ORDER_RATE_WINDOW_MS - (now - recent[0])) / 1000);
-    res.set('Retry-After', String(Math.max(1, retryAfterSec)));
-    return res.status(429).send({
-      message: 'Too many orders placed from this table. Please wait a minute and try again.',
-    });
-  }
+    const recent = (hits.get(key) || []).filter((ts) => now - ts < windowMs);
+    if (recent.length >= maxRequests) {
+      const retryAfterSec = Math.ceil((windowMs - (now - recent[0])) / 1000);
+      res.set('Retry-After', String(Math.max(1, retryAfterSec)));
+      return res.status(429).send({ message });
+    }
 
-  recent.push(now);
-  orderRateHits.set(key, recent);
-  return next();
+    recent.push(now);
+    hits.set(key, recent);
+    return next();
+  };
+}
+
+const orderRateLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  maxRequests: 10,
+  keyFn: (req) => {
+    const tableToken =
+      typeof req.body?.token === 'string' ? req.body.token.trim().toLowerCase() : 'unknown';
+    return `${req.ip || 'unknown'}:${tableToken}`;
+  },
+  message: 'Too many orders placed from this table. Please wait a minute and try again.',
+});
+
+const signatureRateLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  maxRequests: 20,
+  keyFn: (req) => `${req.userId || 'anon'}:${req.ip || 'unknown'}`,
+  message: 'Too many upload requests. Please wait a minute and try again.',
+});
+
+const ALLOWED_IMAGE_FORMATS = 'jpg,jpeg,png,webp,gif';
+
+function getCloudinaryConfig() {
+  const cloudName = process.env.CLOUDINARY_CLOUD_NAME?.trim();
+  const apiKey = process.env.CLOUDINARY_API_KEY?.trim();
+  const apiSecret = process.env.CLOUDINARY_API_SECRET?.trim();
+  if (!cloudName || !apiKey || !apiSecret) {
+    return null;
+  }
+  return { cloudName, apiKey, apiSecret };
+}
+
+function signCloudinaryParams(params, apiSecret) {
+  const paramString = Object.keys(params)
+    .sort()
+    .filter((key) => params[key] !== undefined && params[key] !== null && params[key] !== '')
+    .map((key) => `${key}=${params[key]}`)
+    .join('&');
+  return crypto
+    .createHash('sha1')
+    .update(`${paramString}${apiSecret}`)
+    .digest('hex');
+}
+
+function isOurCloudinaryImageUrl(rawUrl, cloudName) {
+  if (!cloudName || typeof rawUrl !== 'string') return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return (
+      parsed.protocol === 'https:' &&
+      parsed.hostname === 'res.cloudinary.com' &&
+      parsed.pathname.startsWith(`/${cloudName}/image/upload/`)
+    );
+  } catch {
+    return false;
+  }
 }
 
 function verifyOwnerJwt(token) {
@@ -329,9 +380,57 @@ app.post('/login', async (req, res) => {
   }
 });
 
+app.post('/upload/signature', authenticateToken, signatureRateLimiter, (req, res) => {
+  const config = getCloudinaryConfig();
+  if (!config) {
+    return res.status(500).send({ message: 'Image upload service is not configured' });
+  }
+
+  const timestamp = Math.floor(Date.now() / 1000);
+  const folder = `restro/${req.userId}`;
+  const allowedFormats = ALLOWED_IMAGE_FORMATS;
+  const signature = signCloudinaryParams(
+    {
+      allowed_formats: allowedFormats,
+      folder,
+      timestamp,
+    },
+    config.apiSecret
+  );
+
+  return res.send({
+    signature,
+    timestamp,
+    cloudName: config.cloudName,
+    apiKey: config.apiKey,
+    folder,
+    allowedFormats,
+  });
+});
+
 app.post('/addmenu', authenticateToken, async (req, res) => {
   try {
     const { itemname, price, category, file, description, inStock } = req.body;
+    if (typeof itemname !== 'string' || !itemname.trim()) {
+      return res.status(400).send({ message: 'Item name is required' });
+    }
+    const numericPrice = Number(price);
+    if (price === '' || price === undefined || price === null || !Number.isFinite(numericPrice) || numericPrice < 0) {
+      return res.status(400).send({ message: 'Item price must be a non-negative number' });
+    }
+    if (typeof category !== 'string' || !category.trim()) {
+      return res.status(400).send({ message: 'Category is required' });
+    }
+    if (typeof file !== 'string' || !file.trim()) {
+      return res.status(400).send({ message: 'Item image is required' });
+    }
+    const cloudinaryConfig = getCloudinaryConfig();
+    if (!cloudinaryConfig) {
+      return res.status(500).send({ message: 'Image upload service is not configured' });
+    }
+    if (!isOurCloudinaryImageUrl(file, cloudinaryConfig.cloudName)) {
+      return res.status(400).send({ message: 'Invalid image URL' });
+    }
     if (description !== undefined && typeof description !== 'string') {
       return res.status(400).send({ message: 'Description must be a string' });
     }
@@ -345,10 +444,10 @@ app.post('/addmenu', authenticateToken, async (req, res) => {
     }
 
     const newMenuItem = {
-      productName: itemname,
-      productPrice: price,
-      productCategory: category,
-      productImage: file,
+      productName: itemname.trim(),
+      productPrice: numericPrice,
+      productCategory: category.trim(),
+      productImage: file.trim(),
       description: typeof description === 'string' ? description.trim().slice(0, 300) : '',
       inStock: inStock === undefined ? true : inStock,
     };
@@ -366,14 +465,28 @@ app.post('/addmenu', authenticateToken, async (req, res) => {
 app.post('/addcategory', authenticateToken, async (req, res) => {
   try {
     const { itemname, file } = req.body;
+    if (typeof itemname !== 'string' || !itemname.trim()) {
+      return res.status(400).send({ message: 'Category name is required' });
+    }
+    if (typeof file !== 'string' || !file.trim()) {
+      return res.status(400).send({ message: 'Category image is required' });
+    }
+    const cloudinaryConfig = getCloudinaryConfig();
+    if (!cloudinaryConfig) {
+      return res.status(500).send({ message: 'Image upload service is not configured' });
+    }
+    if (!isOurCloudinaryImageUrl(file, cloudinaryConfig.cloudName)) {
+      return res.status(400).send({ message: 'Invalid image URL' });
+    }
+
     const user = await ShopUser.findById(req.userId).select('-password -verificationToken');
     if (!user) {
       return res.status(404).send({ data: null, message: 'User not found' });
     }
 
     const newCategoryItem = {
-      categoryName: itemname,
-      categoryImage: file,
+      categoryName: itemname.trim(),
+      categoryImage: file.trim(),
     };
 
     user.category.push(newCategoryItem);
@@ -455,6 +568,16 @@ app.put('/menu/:id', authenticateToken, async (req, res) => {
   if (!mongoose.Types.ObjectId.isValid(itemId)) {
     return res.status(400).send({ message: 'Invalid item ID' });
   }
+  if (typeof itemname !== 'string' || !itemname.trim()) {
+    return res.status(400).send({ message: 'Item name is required' });
+  }
+  const numericPrice = Number(price);
+  if (price === '' || price === undefined || price === null || !Number.isFinite(numericPrice) || numericPrice < 0) {
+    return res.status(400).send({ message: 'Item price must be a non-negative number' });
+  }
+  if (typeof categorys !== 'string' || !categorys.trim()) {
+    return res.status(400).send({ message: 'Category is required' });
+  }
   if (description !== undefined && typeof description !== 'string') {
     return res.status(400).send({ message: 'Description must be a string' });
   }
@@ -475,11 +598,24 @@ app.put('/menu/:id', authenticateToken, async (req, res) => {
       return res.status(404).send({ message: 'Item not found' });
     }
 
-    menuItem.productName = itemname;
-    menuItem.productPrice = price;
-    menuItem.productCategory = categorys;
-    if (file) {
-      menuItem.productImage = file;
+    menuItem.productName = itemname.trim();
+    menuItem.productPrice = numericPrice;
+    menuItem.productCategory = categorys.trim();
+    if (file !== undefined && file !== null) {
+      if (typeof file !== 'string' || !file.trim()) {
+        return res.status(400).send({ message: 'Item image is required' });
+      }
+      const trimmedFile = file.trim();
+      if (trimmedFile !== menuItem.productImage) {
+        const cloudinaryConfig = getCloudinaryConfig();
+        if (!cloudinaryConfig) {
+          return res.status(500).send({ message: 'Image upload service is not configured' });
+        }
+        if (!isOurCloudinaryImageUrl(trimmedFile, cloudinaryConfig.cloudName)) {
+          return res.status(400).send({ message: 'Invalid image URL' });
+        }
+        menuItem.productImage = trimmedFile;
+      }
     }
     if (description !== undefined) {
       menuItem.description = description.trim().slice(0, 300);

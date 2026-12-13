@@ -7,6 +7,7 @@ import { MdOutlineModeEditOutline } from "react-icons/md";
 import Model from './Model';
 import Editmenu from './Editmenu';
 import { toast } from 'react-toastify';
+import MenuImage from './MenuImage';
 
 function AdminFoodCard({ change, category,setChange }) {
   const [cookies] = useCookies(['token']);
@@ -57,7 +58,7 @@ function AdminFoodCard({ change, category,setChange }) {
     <div>
       {filteredItems.slice().reverse().map((item, index) => (
         <div key={index} className='flex flex-col my-3 justify-center items-center'>
-          <img className='w-[90%] rounded-lg' src={item.productImage} alt={item.productName} />
+          <MenuImage className='w-[90%] rounded-lg' src={item.productImage} alt={item.productName} />
           <div className='flex flex-col justify-between w-full'>
             <div className='w-[90%] mx-5'>
               <div className='flex items-center justify-between'>
