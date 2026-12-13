@@ -5,8 +5,16 @@ export default {
     "./src/**/*.{js,ts,jsx,tsx}",
   ],
   theme: {
-    extend: {},
+    extend: {
+      fontFamily: {
+        sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+      },
+      colors: {
+        charcoal: '#101010',
+        surface: '#1B1C1E',
+        brand: '#F9671F',
+      },
+    },
   },
   plugins: [],
-}
-
+};

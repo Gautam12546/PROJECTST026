@@ -1,117 +1,176 @@
-import React from 'react';
-import BackButton from './BackButton';
+import React, { useState } from 'react';
+import { toast } from 'react-toastify';
 import { api } from '../api';
-import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import {toast} from 'react-toastify';
+import BackButton from './BackButton';
+import SlowLoadingNotice from './SlowLoadingNotice';
+import { useSlowLoading } from '../utils/useSlowLoading';
 
-const Register = ({ setShowModel1 }) => {
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [shopName, setShopName] = useState("");
-  const [number, setNumber] = useState("");
-
-  const navigate = useNavigate();
+const Register = ({ setShowModel1, onSwitchToLogin }) => {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [shopName, setShopName] = useState('');
+  const [number, setNumber] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState('');
+  const [successMessage, setSuccessMessage] = useState('');
+  const isSlow = useSlowLoading(submitting, 5000);
 
   const handleSaveShop = (event) => {
     event.preventDefault();
-    if(!email || !password || !shopName || !number){
-      return toast.error('Invalid User Data');
-    }
-    const data = {
-      email,
-      password,
-      shopName,
-      number,
-    };
-    console.log(data);
-    api
-      .post('/register', data)
-      .then((response) => {
+    if (submitting) return;
 
-          toast.success(response.data.message);
-          navigate("/");
-        
-        
+    if (!email.trim() || !password || !shopName.trim() || !number.trim()) {
+      const msg = 'Please complete all fields to register your shop.';
+      setErrorMessage(msg);
+      toast.error(msg);
+      return;
+    }
+
+    setErrorMessage('');
+    setSuccessMessage('');
+    setSubmitting(true);
+
+    api
+      .post('/register', {
+        email: email.trim(),
+        password,
+        shopName: shopName.trim(),
+        number: number.trim(),
+      })
+      .then((response) => {
+        const message = response.data.message || 'Check your email to verify your account.';
+        if (message.toLowerCase().includes('exist')) {
+          setErrorMessage(message);
+          toast.error(message);
+        } else {
+          setSuccessMessage(message);
+          toast.success(message);
+        }
       })
       .catch((error) => {
-        console.log(error);
+        const msg = error.response?.data?.message || 'Registration failed. Please try again.';
+        setErrorMessage(msg);
+        toast.error(msg);
+      })
+      .finally(() => {
+        setSubmitting(false);
       });
   };
 
   return (
-    <div className="w-screen h-screen flex flex-col justify-center items-center">
-      <fieldset className="bg-orange-300 w-[90%] flex flex-col justify-center items-center rounded-[20px]">
-        <legend className="h-32 w-32 rounded-full bg-black text-center">
-          <img
-            className="object-cover rounded-full"
-            src="https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcQSSXay82N9LNLzTzuSIp2R6grADgY_P42jJw&usqp=CAU"
-            alt=""
+    <div className="p-6 sm:p-8 text-zinc-100">
+      <div className="flex items-center gap-3 mb-6">
+        <BackButton setShowModel={setShowModel1} destination="" />
+        <div>
+          <h2 className="text-2xl font-bold tracking-tight text-white">Create Your Shop</h2>
+          <p className="text-sm text-zinc-400">Set up your digital menu and table QR codes</p>
+        </div>
+      </div>
+
+      <form className="flex flex-col gap-3.5" onSubmit={handleSaveShop}>
+        <div>
+          <label htmlFor="reg-email" className="block text-sm font-medium text-zinc-300 mb-1">
+            Email Address
+          </label>
+          <input
+            id="reg-email"
+            type="email"
+            autoComplete="email"
+            placeholder="owner@example.com"
+            className="w-full rounded-2xl border border-white/15 bg-[#101010] px-4 py-2.5 text-base text-zinc-100 placeholder-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F9671F]"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
           />
-        </legend>
-        <div className="flex justify-start w-[100%]">
-          <div className="w-[20%] flex justify-start pl-5">
-            <BackButton setShowModel1={setShowModel1} destination="/" />
-          </div>
-          <div className="flex w-[80%] pl-14">
-            <h2 className="text-2xl font-semibold">SignUp</h2>
-          </div>
         </div>
-        <div className="bg-orange-300 rounded-lg p-8 w-[100%] sm:w-2/3 lg:w-1/3 flex flex-col justify-center">
-          <form className="flex flex-col gap-2" onSubmit={handleSaveShop}>
-            <input
-              type="email"
-              placeholder="Email Address"
-              className="p-2 border border-gray-400 rounded-lg"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-            />
-            <input
-              name="password"
-              type="password"
-              placeholder="Password"
-              className="p-2 border border-gray-400 rounded-lg"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-            />
-            <input
-              name="shopname"
-              type="text"
-              placeholder="Shop name"
-              className="p-2 border border-gray-400 rounded-lg"
-              value={shopName}
-              onChange={(e) => setShopName(e.target.value)}
-            />
-            <input
-              name="number"
-              type="text"
-              placeholder="Contact"
-              className="p-2 border border-gray-400 rounded-lg"
-              value={number}
-              onChange={(e) => setNumber(e.target.value)}
-            />
-            <input
-              type="submit"
-              value="Register"
-              className="p-2 mt-4 bg-orange-600 text-white font-semibold rounded-md cursor-pointer"
-            />
-          </form>
-          <p className="text-xs font-semibold text-zinc-500 mt-5 w-4/3 mx-auto text-center">
-            By continuing, you agree to Our Terms of Service; Opens a new tab
-            and acknowledge you've read our Privacy Policy; Notice at
-            collection;
+
+        <div>
+          <label htmlFor="reg-password" className="block text-sm font-medium text-zinc-300 mb-1">
+            Password
+          </label>
+          <input
+            id="reg-password"
+            name="password"
+            type="password"
+            autoComplete="new-password"
+            placeholder="Create a password"
+            className="w-full rounded-2xl border border-white/15 bg-[#101010] px-4 py-2.5 text-base text-zinc-100 placeholder-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F9671F]"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+        </div>
+
+        <div>
+          <label htmlFor="reg-shopname" className="block text-sm font-medium text-zinc-300 mb-1">
+            Shop Name
+          </label>
+          <input
+            id="reg-shopname"
+            name="shopname"
+            type="text"
+            placeholder="Your restaurant name"
+            className="w-full rounded-2xl border border-white/15 bg-[#101010] px-4 py-2.5 text-base text-zinc-100 placeholder-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F9671F]"
+            value={shopName}
+            onChange={(e) => setShopName(e.target.value)}
+          />
+        </div>
+
+        <div>
+          <label htmlFor="reg-number" className="block text-sm font-medium text-zinc-300 mb-1">
+            Contact Number
+          </label>
+          <input
+            id="reg-number"
+            name="number"
+            type="text"
+            autoComplete="tel"
+            placeholder="Phone number"
+            className="w-full rounded-2xl border border-white/15 bg-[#101010] px-4 py-2.5 text-base text-zinc-100 placeholder-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F9671F]"
+            value={number}
+            onChange={(e) => setNumber(e.target.value)}
+          />
+        </div>
+
+        {errorMessage && (
+          <p
+            role="alert"
+            className="rounded-2xl border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-sm text-red-300"
+          >
+            {errorMessage}
           </p>
-          <h2 className="text-center border-1 bg-black-200">Or</h2>
-          <div className="flex flex-col mt-4 gap-3">
-            <button className="bg-blue-600 cursor-pointer text-white font-semibold px-4 py-2 rounded-md mr-2">
-              Register with Google
-            </button>
-            <button className="bg-blue-900 cursor-pointer text-white font-semibold px-4 py-2 rounded-md mr-2">
-              Register with Facebook
-            </button>
-          </div>
-        </div>
-      </fieldset>
+        )}
+
+        {successMessage && (
+          <p
+            role="status"
+            className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-sm text-emerald-300"
+          >
+            {successMessage}
+          </p>
+        )}
+
+        <SlowLoadingNotice show={isSlow} />
+
+        <button
+          type="submit"
+          disabled={submitting}
+          className="mt-1 w-full rounded-2xl bg-[#F9671F] px-5 py-3 text-base font-semibold text-[#101010] hover:brightness-110 transition disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F9671F] focus-visible:ring-offset-2 focus-visible:ring-offset-[#1B1C1E]"
+        >
+          {submitting ? 'Creating shop...' : 'Register'}
+        </button>
+      </form>
+
+      {onSwitchToLogin && (
+        <p className="mt-5 text-center text-sm text-zinc-400">
+          Already verified?{' '}
+          <button
+            type="button"
+            onClick={onSwitchToLogin}
+            className="font-semibold text-[#F9671F] hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F9671F] rounded"
+          >
+            Log in
+          </button>
+        </p>
+      )}
     </div>
   );
 };

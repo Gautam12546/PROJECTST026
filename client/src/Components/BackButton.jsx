@@ -1,20 +1,35 @@
 import { BsArrowLeft } from 'react-icons/bs';
 import { Link } from 'react-router-dom';
 
-function BackButton({ destination ,setShowModel}) {
+function BackButton({ destination = '/', setShowModel, onClose }) {
+  const handleClose = () => {
+    if (onClose) onClose();
+    if (setShowModel) setShowModel(false);
+  };
+
+  if (!destination) {
+    return (
+      <button
+        type="button"
+        onClick={handleClose}
+        aria-label="Close"
+        className="inline-flex items-center justify-center rounded-2xl border border-white/15 bg-[#101010] p-2.5 text-zinc-100 hover:border-white/30 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F9671F]"
+      >
+        <BsArrowLeft className="text-lg" />
+      </button>
+    );
+  }
+
   return (
-    <div className='flex'>
-        <Link 
-            to={destination}
-            className='text-black px-2 py-2 rounded-full w-fit border-2 border-black' onClick={()=>{
-              setShowModel(false)
-            }}>
-                <BsArrowLeft className='text-xl' />
-            </Link>
-
-
-    </div>
-  )
+    <Link
+      to={destination}
+      onClick={handleClose}
+      aria-label="Back"
+      className="inline-flex items-center justify-center rounded-2xl border border-white/15 bg-[#101010] p-2.5 text-zinc-100 hover:border-white/30 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F9671F]"
+    >
+      <BsArrowLeft className="text-lg" />
+    </Link>
+  );
 }
 
-export default BackButton
+export default BackButton;
