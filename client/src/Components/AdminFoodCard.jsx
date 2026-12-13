@@ -61,7 +61,14 @@ function AdminFoodCard({ change, category,setChange }) {
           <div className='flex flex-col justify-between w-full'>
             <div className='w-[90%] mx-5'>
               <div className='flex items-center justify-between'>
-                <p className='text-xl mx-2 my-1'>{item.productName}</p>
+                <div className='flex items-center gap-2'>
+                  <p className='text-xl mx-2 my-1'>{item.productName}</p>
+                  {item.inStock === false && (
+                    <span className='px-2 py-0.5 text-xs font-semibold bg-red-100 text-red-700 rounded-full'>
+                      Sold Out
+                    </span>
+                  )}
+                </div>
                 <div className='flex items-center'>
                   <MdOutlineModeEditOutline className='text-black cursor-pointer mx-2 text-xl font-semibold' onClick={() => {
                     setItemId(item._id);
@@ -72,6 +79,11 @@ function AdminFoodCard({ change, category,setChange }) {
                 </div>
               </div>
             </div>
+            {item.description && (
+              <div className='w-[90%] mx-5'>
+                <p className='text-sm text-gray-600 mx-2 mb-1'>{item.description}</p>
+              </div>
+            )}
             <div className='flex items-center justify-between mx-5'>
               <div>
                 <p className='text-xl mx-2 my-1'>₹ {item.productPrice}</p>

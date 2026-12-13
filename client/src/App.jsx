@@ -15,6 +15,7 @@ import Button from './Components/Button';
 import AdminComponent from './Components/AdminComponent';
 import Home from './Components/home/Home';
 import Auth from './Components/Auth';
+import OrderConfirmation from './Components/OrderConfirmation';
 function App() {
   return (
     <BrowserRouter>
@@ -22,6 +23,7 @@ function App() {
         <Route path="/" element={<Home />} />
         <Route path="/home/:id" element={<Belowbx />} />
         <Route path="/t/:token" element={<Belowbx />} />
+        <Route path="/order/:orderToken" element={<OrderConfirmation />} />
         <Route path="/admin" element={<Auth><AdminComponent /></Auth>} />
         {/* <Route path="/cart" element={<Cart button={<Button />}/>} /> */}
         {/* <Route path="/signup" element={<Register />} /> */}
