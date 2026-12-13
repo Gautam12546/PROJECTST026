@@ -8,8 +8,8 @@ export const ORDER_STATUS_LABELS = {
 };
 
 export const ORDER_STATUS_BADGE_CLASSES = {
-  received: 'bg-blue-100 text-blue-800',
-  preparing: 'bg-yellow-100 text-yellow-800',
-  ready: 'bg-green-100 text-green-800',
-  served: 'bg-gray-200 text-gray-700',
+  received: 'border border-sky-500/35 bg-sky-500/15 text-sky-300',
+  preparing: 'border border-[#F9671F]/40 bg-[#F9671F]/15 text-[#F9671F]',
+  ready: 'border border-emerald-500/35 bg-emerald-500/15 text-emerald-300',
+  served: 'border border-white/15 bg-white/10 text-zinc-300',
 };
