@@ -220,6 +220,11 @@ const model2 = <Model onClose={handleClose2}>
                 }}>
                   Tax Rate ({userData.taxRate ?? 5}%)
                 </li>
+                <li className="py-2 px-4 hover:bg-gray-200 cursor-pointer text-black text-lg font-semibold">
+                  <Link to="/kitchen" onClick={toggleMenu} className="block w-full text-center">
+                    Kitchen Display
+                  </Link>
+                </li>
                 <li className="py-2 px-4 hover:bg-gray-200 cursor-pointer text-black text-lg font-semibold" onClick={handleLogout}>
                   Logout
                 </li>
@@ -249,6 +254,12 @@ const model2 = <Model onClose={handleClose2}>
         >
           Orders
         </button>
+        <Link
+          to="/kitchen"
+          className="px-5 py-2 rounded-full font-semibold bg-black text-white"
+        >
+          Kitchen Display
+        </Link>
       </div>
 
       {activeTab === 'menu' ? (

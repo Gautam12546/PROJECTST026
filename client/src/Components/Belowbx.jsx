@@ -6,6 +6,7 @@ import { api } from '../api';
 import { FaRegStar } from 'react-icons/fa';
 import { toast } from 'react-toastify';
 import All from '../assets/All.jpg';
+import MenuImage from './MenuImage';
 
 const MAX_ITEM_QTY = 20;
 const MAX_TOTAL_QTY = 50;
@@ -154,7 +155,7 @@ function Belowbx() {
               key={item._id || index}
               className={`flex flex-col my-3 justify-center items-center ${!isInStock ? 'opacity-60' : ''}`}
             >
-              <img
+              <MenuImage
                 className='w-[90%] rounded-lg'
                 src={item.productImage}
                 alt={item.productName}

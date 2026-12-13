@@ -3,8 +3,8 @@ import BackButton from './BackButton';
 import { api, authConfig } from '../api';
 import { useCookies } from 'react-cookie';
 import { toast } from 'react-toastify';
-import app from '../../firebase';
-import { getDownloadURL, getStorage, ref, uploadBytes } from 'firebase/storage';
+import { useCloudinaryUpload } from '../utils/useCloudinaryUpload';
+import ImageUploadField from './ImageUploadField';
 
 function Createmenu({ setShowModel, setChange }) {
   const [cookies] = useCookies(['token']);
@@ -13,64 +13,65 @@ function Createmenu({ setShowModel, setChange }) {
   const [category, setCategory] = useState('');
   const [description, setDescription] = useState('');
   const [inStock, setInStock] = useState(true);
-  const [file, setFile] = useState(null);
+  const [saving, setSaving] = useState(false);
   const [userData, setUserData] = useState({});
+
+  const {
+    fileUrl,
+    uploading,
+    progress,
+    uploadError,
+    handleFileChange,
+  } = useCloudinaryUpload(cookies.token, null);
 
   useEffect(() => {
     if (cookies.token) {
-      api.get('/getdata', authConfig(cookies.token))
-      .then((response) => {
-        setUserData(response.data.data);
-      })
-      .catch((err) => {
-        console.log(err);
-      });
+      api
+        .get('/getdata', authConfig(cookies.token))
+        .then((response) => {
+          setUserData(response.data.data);
+        })
+        .catch((err) => {
+          console.log(err);
+        });
     }
   }, [cookies.token]);
 
-  async function handleUpload(e){
-      const img = e.target.files[0];
-      if(img){
-        const storage = getStorage(app);
-        const storageRef = ref(storage,"image/"+img.name);
-        await uploadBytes(storageRef,img);
-        const downloadUrl = await getDownloadURL(storageRef);
-        setFile(downloadUrl);
-      }
-      else{
-        toast.error('Upload img');
-      }
-  }
-
   function handlemenu(event) {
     event.preventDefault();
-    
+    if (uploading || saving) return;
+
     const formData = {
       itemname,
       price,
       category,
-      file,
+      file: fileUrl,
       description,
       inStock,
     };
 
-    api.post('/addmenu', formData, authConfig(cookies.token))
-    .then((response) => {
-      toast.success(response.data.message);
-      setChange(prevState => !prevState);
-      setShowModel(false);
-    })
-    .catch((err) => {
-      toast.error(err.response?.data?.message || 'Failed to add item');
-      console.log(err);
-    });
+    setSaving(true);
+    api
+      .post('/addmenu', formData, authConfig(cookies.token))
+      .then((response) => {
+        toast.success(response.data.message);
+        setChange((prevState) => !prevState);
+        setShowModel(false);
+      })
+      .catch((err) => {
+        toast.error(err.response?.data?.message || 'Failed to add item');
+        console.log(err);
+      })
+      .finally(() => {
+        setSaving(false);
+      });
   }
 
   return (
     <div>
       <div className="flex flex-col rounded-xl w-[90%] p-4 my-10 mx-auto bg-orange-500 opacity-90">
         <div className="flex items-center">
-          <BackButton setShowModel={setShowModel} destination='/admin'/>
+          <BackButton setShowModel={setShowModel} destination='/admin' />
           <h1 className="text-xl font-semibold mx-4">Add Menu Item</h1>
         </div>
         <form onSubmit={handlemenu}>
@@ -104,9 +105,12 @@ function Createmenu({ setShowModel, setChange }) {
               onChange={(e) => setCategory(e.target.value)}
             >
               <option value="" disabled>Select category</option>
-              {userData.category && userData.category.slice().reverse().map((cat, index) => (
-                <option key={index} value={cat.categoryName}>{cat.categoryName}</option>
-              ))}
+              {userData.category &&
+                userData.category.slice().reverse().map((cat, index) => (
+                  <option key={index} value={cat.categoryName}>
+                    {cat.categoryName}
+                  </option>
+                ))}
             </select>
           </div>
 
@@ -135,21 +139,21 @@ function Createmenu({ setShowModel, setChange }) {
             </label>
           </div>
 
-          <div className="my-3">
-            <label className="text-xl text-black mx-2">Item Image</label>
-            <input
-              type="file"
-              onChange={handleUpload} // Handle file change
-              className="border-2 border-gray-500 px-4 py-[4px] w-full rounded-xl text-lg focus:outline-none"
-              placeholder="Image"
-            />
-          </div>
+          <ImageUploadField
+            label="Item Image"
+            uploading={uploading}
+            progress={progress}
+            uploadError={uploadError}
+            previewUrl={fileUrl}
+            onChange={handleFileChange}
+          />
 
           <button
             type="submit"
-            className='p-2 bg-zinc-600 w-full my-5 rounded-2xl text-xl font-semibold text-white hover:bg-zinc-700'
+            disabled={uploading || saving || Boolean(uploadError) || !fileUrl}
+            className='p-2 bg-zinc-600 w-full my-5 rounded-2xl text-xl font-semibold text-white hover:bg-zinc-700 disabled:opacity-50 disabled:cursor-not-allowed'
           >
-            Add Item
+            {uploading ? 'Uploading...' : saving ? 'Saving...' : 'Add Item'}
           </button>
         </form>
       </div>

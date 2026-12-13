@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { io } from 'socket.io-client';
 
 export const API_URL = (
   import.meta.env.VITE_API_URL || 'https://restro-27c7.onrender.com'
@@ -12,9 +13,16 @@ export const api = axios.create({
   baseURL: API_URL,
 });
 
-function clearTokenCookie() {
+export function clearTokenCookie() {
   document.cookie = 'token=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/';
   document.cookie = 'token=; expires=Thu, 01 Jan 1970 00:00:00 GMT';
+}
+
+export function createSocket(auth) {
+  return io(API_URL, {
+    auth,
+    transports: ['websocket', 'polling'],
+  });
 }
 
 api.interceptors.response.use(

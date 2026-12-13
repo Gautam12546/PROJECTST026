@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
-import { api } from '../api';
+import { api, createSocket } from '../api';
 import Card from './Card';
 import {
   ORDER_STATUS_BADGE_CLASSES,
@@ -14,12 +14,29 @@ function OrderConfirmation() {
   const [order, setOrder] = useState(null);
   const [errorMessage, setErrorMessage] = useState('');
   const [loading, setLoading] = useState(true);
+  const [socketConnected, setSocketConnected] = useState(false);
 
   useEffect(() => {
     if (!orderToken) return undefined;
 
     let isMounted = true;
-    let intervalId = null;
+    let pollIntervalId = null;
+    let socket = null;
+    let hasConnectedOnce = false;
+
+    const stopLiveUpdates = () => {
+      if (pollIntervalId) {
+        clearInterval(pollIntervalId);
+        pollIntervalId = null;
+      }
+      if (socket) {
+        socket.disconnect();
+        socket = null;
+      }
+      if (isMounted) {
+        setSocketConnected(false);
+      }
+    };
 
     const fetchOrder = () => {
       api
@@ -29,18 +46,14 @@ function OrderConfirmation() {
           const data = response.data.data;
           setOrder(data);
           setErrorMessage('');
-          if (data?.status === 'served' && intervalId) {
-            clearInterval(intervalId);
-            intervalId = null;
+          if (data?.status === 'served') {
+            stopLiveUpdates();
           }
         })
         .catch((err) => {
           if (!isMounted) return;
           setErrorMessage(err.response?.data?.message || 'Order not found');
-          if (intervalId) {
-            clearInterval(intervalId);
-            intervalId = null;
-          }
+          stopLiveUpdates();
         })
         .finally(() => {
           if (isMounted) setLoading(false);
@@ -48,11 +61,38 @@ function OrderConfirmation() {
     };
 
     fetchOrder();
-    intervalId = setInterval(fetchOrder, 5000);
+
+    socket = createSocket({ orderToken });
+    socket.on('connect', () => {
+      if (!isMounted) return;
+      setSocketConnected(true);
+      if (hasConnectedOnce) {
+        fetchOrder();
+      }
+      hasConnectedOnce = true;
+    });
+
+    socket.on('disconnect', () => {
+      if (isMounted) setSocketConnected(false);
+    });
+
+    socket.on('connect_error', () => {
+      if (isMounted) setSocketConnected(false);
+    });
+
+    socket.on('order:status', (payload) => {
+      if (!isMounted || !payload?.status) return;
+      setOrder((prev) => (prev ? { ...prev, status: payload.status } : prev));
+      if (payload.status === 'served') {
+        stopLiveUpdates();
+      }
+    });
+
+    pollIntervalId = setInterval(fetchOrder, 15000);
 
     return () => {
       isMounted = false;
-      if (intervalId) clearInterval(intervalId);
+      stopLiveUpdates();
     };
   }, [orderToken]);
 
@@ -101,7 +141,9 @@ function OrderConfirmation() {
           <p className='text-sm text-gray-500'>
             {order.status === 'served'
               ? 'Your order has been served.'
-              : 'Status refreshes automatically every 5 seconds.'}
+              : socketConnected
+                ? 'Live status updates connected.'
+                : 'Reconnecting for live updates...'}
           </p>
 
           <div className='border-t border-b py-3 flex flex-col gap-2'>
