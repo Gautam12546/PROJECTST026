@@ -10,6 +10,8 @@ function Editmenu({setShowModel2,itemId,setChange}) {
     const [itemname, setItemName] = useState('');
     const [price, setPrice] = useState('');
     const [categorys, setCategorys] = useState('');
+    const [description, setDescription] = useState('');
+    const [inStock, setInStock] = useState(true);
     const [file, setFile] = useState(null);
     const [cookies] = useCookies(['token']);
     const [userData,setUserData] = useState({});
@@ -21,6 +23,8 @@ function Editmenu({setShowModel2,itemId,setChange}) {
           setItemName(response.data.data.productName);
           setPrice(response.data.data.productPrice);
           setCategorys(response.data.data.productCategory);
+          setDescription(response.data.data.description || '');
+          setInStock(response.data.data.inStock !== false);
           setFile(response.data.data.productImage || null);
         })
         .catch((err) => {
@@ -56,12 +60,14 @@ function Editmenu({setShowModel2,itemId,setChange}) {
 
     const handleEdit = (event) => {
         event.preventDefault();
-        const formData ={
+        const formData = {
           itemname,
           price,
           categorys,
-          file
-        } 
+          file,
+          description,
+          inStock,
+        }; 
         api.put(`/menu/${itemId}`, formData, authConfig(cookies.token))
           .then((response) => {
             toast.success(response.data.message);
@@ -115,6 +121,31 @@ function Editmenu({setShowModel2,itemId,setChange}) {
                 <option key={index} value={cat.categoryName}>{cat.categoryName}</option>
               ))}
             </select>
+          </div>
+
+          <div className="my-3">
+            <label className="text-xl text-black mx-2">Description</label>
+            <textarea
+              value={description}
+              maxLength={300}
+              onChange={(e) => setDescription(e.target.value)}
+              className="border-2 border-gray-500 px-4 py-[4px] w-full rounded-xl text-base focus:outline-none"
+              placeholder="Short description (optional)"
+              rows={2}
+            />
+          </div>
+
+          <div className="my-3 flex items-center gap-3 mx-2">
+            <input
+              id="edit-in-stock"
+              type="checkbox"
+              checked={inStock}
+              onChange={(e) => setInStock(e.target.checked)}
+              className="w-5 h-5"
+            />
+            <label htmlFor="edit-in-stock" className="text-lg text-black font-medium">
+              In Stock (available to order)
+            </label>
           </div>
 
           <div className="my-3">

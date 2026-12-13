@@ -11,6 +11,8 @@ function Createmenu({ setShowModel, setChange }) {
   const [itemname, setItemName] = useState('');
   const [price, setPrice] = useState('');
   const [category, setCategory] = useState('');
+  const [description, setDescription] = useState('');
+  const [inStock, setInStock] = useState(true);
   const [file, setFile] = useState(null);
   const [userData, setUserData] = useState({});
 
@@ -48,6 +50,8 @@ function Createmenu({ setShowModel, setChange }) {
       price,
       category,
       file,
+      description,
+      inStock,
     };
 
     api.post('/addmenu', formData, authConfig(cookies.token))
@@ -104,6 +108,31 @@ function Createmenu({ setShowModel, setChange }) {
                 <option key={index} value={cat.categoryName}>{cat.categoryName}</option>
               ))}
             </select>
+          </div>
+
+          <div className="my-3">
+            <label className="text-xl text-black mx-2">Description</label>
+            <textarea
+              value={description}
+              maxLength={300}
+              onChange={(e) => setDescription(e.target.value)}
+              className="border-2 border-gray-500 px-4 py-[4px] w-full rounded-xl text-base focus:outline-none"
+              placeholder="Short description (optional)"
+              rows={2}
+            />
+          </div>
+
+          <div className="my-3 flex items-center gap-3 mx-2">
+            <input
+              id="create-in-stock"
+              type="checkbox"
+              checked={inStock}
+              onChange={(e) => setInStock(e.target.checked)}
+              className="w-5 h-5"
+            />
+            <label htmlFor="create-in-stock" className="text-lg text-black font-medium">
+              In Stock (available to order)
+            </label>
           </div>
 
           <div className="my-3">

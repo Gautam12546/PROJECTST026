@@ -8,9 +8,11 @@ import All from '../assets/All.jpg';
 import Plus from '../assets/Plus.png';
 import Qr_code from './Qr_code';
 import { useCookies } from 'react-cookie';
+import { toast } from 'react-toastify';
 import { api, authConfig } from '../api';
 import CreateCategory from './CreateCategory';
 import TableManager from './TableManager';
+import OrdersManager from './OrdersManager';
 
 
 const AdminComponent = () => {
@@ -22,12 +24,16 @@ const AdminComponent = () => {
   const [showModel1, setShowModel1] = useState(false);
   const [showModel2, setShowModel2] = useState(false);
   const [showTableModal, setShowTableModal] = useState(false);
+  const [showTaxModal, setShowTaxModal] = useState(false);
+  const [activeTab, setActiveTab] = useState('menu');
+  const [taxRateInput, setTaxRateInput] = useState('5');
   const [userData, setUserData] = useState({});
   const [selectedCategory, setSelectedCategory] = useState('All');
   useEffect(() => {
     api.get('/getdata', authConfig(cookies.token))
       .then((response) => {
         setUserData(response.data.data);
+        setTaxRateInput(String(response.data.data?.taxRate ?? 5));
       })
       .catch((err) => {
         console.log(err);
@@ -82,6 +88,61 @@ const model2 = <Model onClose={handleClose2}>
   const tableModal = (
     <Model onClose={() => setShowTableModal(false)}>
       <TableManager setShowTableModal={setShowTableModal} />
+    </Model>
+  );
+
+  const handleTaxSubmit = (e) => {
+    e.preventDefault();
+    const parsed = Number(taxRateInput);
+    if (!Number.isFinite(parsed) || parsed < 0 || parsed > 100) {
+      toast.error('Tax rate must be between 0 and 100');
+      return;
+    }
+
+    api
+      .put('/shop/tax-rate', { taxRate: parsed }, authConfig(cookies.token))
+      .then((response) => {
+        toast.success(response.data.message);
+        setUserData(response.data.data);
+        setShowTaxModal(false);
+      })
+      .catch((err) => {
+        toast.error(err.response?.data?.message || 'Failed to update tax rate');
+        console.log(err);
+      });
+  };
+
+  const taxModal = (
+    <Model onClose={() => setShowTaxModal(false)}>
+      <div className="bg-white rounded-xl p-5 mx-auto w-[90%] shadow-lg">
+        <h2 className="text-xl font-bold text-black mb-3">Shop Tax Rate (%)</h2>
+        <form onSubmit={handleTaxSubmit} className="flex flex-col gap-3">
+          <input
+            type="number"
+            min="0"
+            max="100"
+            step="0.01"
+            value={taxRateInput}
+            onChange={(e) => setTaxRateInput(e.target.value)}
+            className="border-2 border-gray-300 rounded-lg px-3 py-2 text-black text-lg focus:outline-none"
+          />
+          <div className="flex gap-2">
+            <button
+              type="submit"
+              className="flex-1 py-2 bg-orange-500 text-white rounded-lg font-semibold"
+            >
+              Save
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowTaxModal(false)}
+              className="flex-1 py-2 bg-gray-200 text-black rounded-lg font-semibold"
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      </div>
     </Model>
   );
 
@@ -153,6 +214,12 @@ const model2 = <Model onClose={handleClose2}>
                 }}>
                   Table QRs
                 </li>
+                <li className="py-2 px-4 hover:bg-gray-200 cursor-pointer text-black text-lg font-semibold" onClick={() => {
+                  setShowTaxModal(true)
+                  toggleMenu()
+                }}>
+                  Tax Rate ({userData.taxRate ?? 5}%)
+                </li>
                 <li className="py-2 px-4 hover:bg-gray-200 cursor-pointer text-black text-lg font-semibold" onClick={handleLogout}>
                   Logout
                 </li>
@@ -163,20 +230,48 @@ const model2 = <Model onClose={handleClose2}>
 
         </div>
       </div>
-      <div className="grid grid-cols-4 gap-4 flex-wrap">
-        <FoodCategory pic={All} name='All' minus={false} onClick={() => handleCategoryClick('All')} />
-        {userData.category && userData.category.slice().reverse().map((category, index) => (
-          <FoodCategory key={index} pic={category.categoryImage} name={category.categoryName} minus={true} id={category._id} setChange={setChange} onClick={() => handleCategoryClick(category.categoryName)} />
-        ))}
-        <FoodCategory pic={Plus} name='Add' minus={false} onClick={() => {hanldeClick2()}}/>
+      <div className="flex justify-center gap-3 px-4 mb-3">
+        <button
+          type="button"
+          onClick={() => setActiveTab('menu')}
+          className={`px-5 py-2 rounded-full font-semibold ${
+            activeTab === 'menu' ? 'bg-orange-500 text-white' : 'bg-gray-200 text-black'
+          }`}
+        >
+          Menu
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('orders')}
+          className={`px-5 py-2 rounded-full font-semibold ${
+            activeTab === 'orders' ? 'bg-orange-500 text-white' : 'bg-gray-200 text-black'
+          }`}
+        >
+          Orders
+        </button>
       </div>
-      <hr />
 
-      <AdminFoodCard change={change} category={selectedCategory} setChange={setChange}/>
+      {activeTab === 'menu' ? (
+        <>
+          <div className="grid grid-cols-4 gap-4 flex-wrap">
+            <FoodCategory pic={All} name='All' minus={false} onClick={() => handleCategoryClick('All')} />
+            {userData.category && userData.category.slice().reverse().map((category, index) => (
+              <FoodCategory key={index} pic={category.categoryImage} name={category.categoryName} minus={true} id={category._id} setChange={setChange} onClick={() => handleCategoryClick(category.categoryName)} />
+            ))}
+            <FoodCategory pic={Plus} name='Add' minus={false} onClick={() => {hanldeClick2()}}/>
+          </div>
+          <hr />
+
+          <AdminFoodCard change={change} category={selectedCategory} setChange={setChange}/>
+        </>
+      ) : (
+        <OrdersManager />
+      )}
       {showModel && model}
       {showModel1 && model1}
       {showModel2 && model2}
       {showTableModal && tableModal}
+      {showTaxModal && taxModal}
     </>
   );
 };
