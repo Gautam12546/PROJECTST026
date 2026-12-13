@@ -1,4 +1,5 @@
 const express = require('express');
+const http = require('http');
 const mongoose = require('mongoose');
 const bodyParser = require('body-parser');
 const cors = require('cors');
@@ -7,11 +8,18 @@ const path = require('path');
 const crypto = require('crypto');
 const nodemailer = require('nodemailer');
 const jwt = require('jsonwebtoken');
+const { Server } = require('socket.io');
 require('dotenv').config();
 const { ShopUser, Table, Order } = require('./mongodb');
 
 const app = express();
 app.set('trust proxy', 1);
+const server = http.createServer(app);
+const io = new Server(server, {
+  cors: {
+    origin: '*',
+  },
+});
 const port = process.env.port;
 const BASE_URL = (process.env.BASE_URL || 'https://restro-27c7.onrender.com').replace(/\/+$/, '');
 const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '1d';
@@ -94,6 +102,17 @@ function orderRateLimiter(req, res, next) {
   return next();
 }
 
+function verifyOwnerJwt(token) {
+  const decoded = jwt.verify(token, process.env.JWT_SECRET);
+  if (!decoded || typeof decoded !== 'object' || typeof decoded.exp !== 'number' || !decoded.data) {
+    throw new Error('Invalid or non-expiring token');
+  }
+  if (!mongoose.Types.ObjectId.isValid(decoded.data)) {
+    throw new Error('Invalid token subject');
+  }
+  return decoded;
+}
+
 function authenticateToken(req, res, next) {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
@@ -106,19 +125,86 @@ function authenticateToken(req, res, next) {
   }
 
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    if (!decoded || typeof decoded !== 'object' || typeof decoded.exp !== 'number' || !decoded.data) {
-      return res.status(401).send({ message: 'Invalid or non-expiring token' });
-    }
-    if (!mongoose.Types.ObjectId.isValid(decoded.data)) {
-      return res.status(401).send({ message: 'Invalid token subject' });
-    }
+    const decoded = verifyOwnerJwt(token);
     req.userId = decoded.data;
     return next();
   } catch (error) {
     return res.status(401).send({ message: 'Invalid or expired token' });
   }
 }
+
+function formatOwnerOrderPayload(order) {
+  if (!order) return null;
+  const obj = typeof order.toObject === 'function' ? order.toObject() : { ...order };
+  delete obj.orderToken;
+  return obj;
+}
+
+function createAuthSocketError(message) {
+  const err = new Error(`AUTH_ERROR: ${message}`);
+  err.data = { code: 'AUTH_ERROR' };
+  return err;
+}
+
+io.use(async (socket, next) => {
+  const { token, orderToken } = socket.handshake.auth || {};
+
+  if (typeof token === 'string' && token.trim()) {
+    try {
+      const decoded = verifyOwnerJwt(token.trim());
+      socket.data.role = 'owner';
+      socket.data.userId = decoded.data;
+      socket.data.tokenExp = decoded.exp;
+      return next();
+    } catch (error) {
+      return next(createAuthSocketError('Invalid or expired token'));
+    }
+  }
+
+  if (typeof orderToken === 'string' && /^[a-f0-9]+$/i.test(orderToken.trim())) {
+    try {
+      const cleanToken = orderToken.trim();
+      const exists = await Order.exists({ orderToken: cleanToken });
+      if (!exists) {
+        const err = new Error('ORDER_NOT_FOUND');
+        err.data = { code: 'ORDER_NOT_FOUND' };
+        return next(err);
+      }
+      socket.data.role = 'customer';
+      socket.data.orderToken = cleanToken;
+      return next();
+    } catch (error) {
+      return next(new Error('Internal Server Error'));
+    }
+  }
+
+  return next(createAuthSocketError('Authentication required'));
+});
+
+io.on('connection', (socket) => {
+  if (socket.data.role === 'owner') {
+    socket.join(`owner:${socket.data.userId}`);
+
+    let expiryTimer = null;
+    const scheduleDisconnectAtExpiry = () => {
+      const remainingMs = socket.data.tokenExp * 1000 - Date.now();
+      if (remainingMs <= 0) {
+        socket.emit('auth_expired', { message: 'Session expired' });
+        socket.disconnect(true);
+        return;
+      }
+      const delay = Math.min(remainingMs, 2147483647);
+      expiryTimer = setTimeout(scheduleDisconnectAtExpiry, delay);
+    };
+
+    scheduleDisconnectAtExpiry();
+    socket.on('disconnect', () => {
+      if (expiryTimer) clearTimeout(expiryTimer);
+    });
+  } else if (socket.data.role === 'customer') {
+    socket.join(`order:${socket.data.orderToken}`);
+  }
+});
 
 function formatPublicMenuData(user, extra = {}) {
   return {
@@ -688,6 +774,11 @@ app.post('/public/orders', orderRateLimiter, async (req, res) => {
       orderToken,
     });
 
+    io.to(`owner:${table.owner.toString()}`).emit(
+      'order:created',
+      formatOwnerOrderPayload(order)
+    );
+
     return res.status(201).send({
       message: 'Order sent successfully',
       data: {
@@ -786,19 +877,27 @@ app.patch('/orders/:id/status', authenticateToken, async (req, res) => {
       { _id: id, owner: req.userId },
       { status },
       { new: true }
-    ).select('-orderToken');
+    );
 
     if (!order) {
       return res.status(404).send({ message: 'Order not found' });
     }
 
-    return res.send({ data: order, message: 'Order status updated' });
+    const ownerOrder = formatOwnerOrderPayload(order);
+    io.to(`owner:${req.userId}`).emit('order:updated', ownerOrder);
+    io.to(`order:${order.orderToken}`).emit('order:status', {
+      orderNumber: order.orderNumber,
+      status: order.status,
+      updatedAt: order.updatedAt,
+    });
+
+    return res.send({ data: ownerOrder, message: 'Order status updated' });
   } catch (error) {
     console.error(error);
     return res.status(500).send({ message: 'Internal Server Error' });
   }
 });
 
-app.listen(port, () => {
+server.listen(port, () => {
   console.log(`App listening on port ${port}`);
 });

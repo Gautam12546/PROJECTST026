@@ -16,6 +16,7 @@ import AdminComponent from './Components/AdminComponent';
 import Home from './Components/home/Home';
 import Auth from './Components/Auth';
 import OrderConfirmation from './Components/OrderConfirmation';
+import KitchenDisplay from './Components/KitchenDisplay';
 function App() {
   return (
     <BrowserRouter>
@@ -25,6 +26,7 @@ function App() {
         <Route path="/t/:token" element={<Belowbx />} />
         <Route path="/order/:orderToken" element={<OrderConfirmation />} />
         <Route path="/admin" element={<Auth><AdminComponent /></Auth>} />
+        <Route path="/kitchen" element={<Auth><KitchenDisplay /></Auth>} />
         {/* <Route path="/cart" element={<Cart button={<Button />}/>} /> */}
         {/* <Route path="/signup" element={<Register />} /> */}
         {/* <Route path="/signup" element={<Loginsign />} /> */}
