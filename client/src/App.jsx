@@ -1,5 +1,6 @@
-import React, { lazy, Suspense } from 'react';
+import React, { lazy, Suspense, useEffect } from 'react';
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
+import { api } from './api';
 import Auth from './Components/Auth';
 
 const Home = lazy(() => import('./Components/home/Home'));
@@ -7,6 +8,8 @@ const Belowbx = lazy(() => import('./Components/Belowbx'));
 const OrderConfirmation = lazy(() => import('./Components/OrderConfirmation'));
 const AdminComponent = lazy(() => import('./Components/AdminComponent'));
 const KitchenDisplay = lazy(() => import('./Components/KitchenDisplay'));
+
+let hasPingedHealth = false;
 
 function RouteFallback() {
   return (
@@ -17,6 +20,12 @@ function RouteFallback() {
 }
 
 function App() {
+  useEffect(() => {
+    if (hasPingedHealth) return;
+    hasPingedHealth = true;
+    api.get('/health').catch(() => {});
+  }, []);
+
   return (
     <BrowserRouter>
       <Suspense fallback={<RouteFallback />}>

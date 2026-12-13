@@ -287,6 +287,10 @@ async function sendPublicMenu(id, res) {
   }
 }
 
+app.get('/health', (_req, res) => {
+  return res.status(200).send({ status: 'ok' });
+});
+
 app.post('/register', async (req, res) => {
   try {
     const { email, password, shopName, number } = req.body;
