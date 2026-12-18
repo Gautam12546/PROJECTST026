@@ -1,26 +1,159 @@
-• Restro :-
+# Restro: a restaurant platform with table QR ordering
 
-Transform dining experiences with our seamless QR code-based digital menu system.
+Any restaurant owner can open a shop on the platform for **₹99 per 30 days**. Each restaurant gets its own page, menu, tables, QR codes, kitchen board, reviews and AI assistant. Guests order from a restaurant by scanning that restaurant's table QR code (or from its page, for takeaway).
 
-– Tools & technologies used:-
+Client and server are two independent apps that only talk over HTTP:
 
-  • Reactjs
-  
-  • Tailwind CSS
-  
-  • Nodejs
-  
-  • Expressjs
-  
-  • Nodemailer
-  
-  • MongoDB
-  
-– QR code scanning feature that allows customers to instantly access the restaurant’s menu
-  via their smartphones.
+```
+restro-ai/
+├── client/   React + Vite + Tailwind web app      (port 3000)
+├── server/   Express + MongoDB REST API           (port 5000)
+└── docker-compose.yml   local MongoDB
+```
 
-– Created an intuitive admin panel enabling restaurant owners to add, remove, and edit menu
-  items in real-time.
+## How it works
 
-– Designed a mobile-friendly interface with detailed dish descriptions, images, and prices,
-  improving the overall customer experience.
+| Who | What they do |
+| --- | --- |
+| Restaurant owner | Signs up at `/register?as=owner`, creates a restaurant, pays the plan on **Plan and billing**, adds dishes, prints table QR codes. Can run up to 5 restaurants from one account (each has its own plan). |
+| Guest | Scans a table QR (`/r/<restaurant>/table/<n>`) or opens `/r/<restaurant>`, orders dine-in or takeaway, follows the order, rates it afterwards. |
+| Platform admin | Sees every restaurant and account, can suspend or restore a restaurant, uploads documents shared by all assistants. |
+
+Plan rules (all enforced by the server):
+- A new restaurant is **hidden** until the plan is paid. Nobody else can see it or order from it.
+- One payment keeps it live for `PLAN_PERIOD_DAYS` (30). Renewing adds time to what is left.
+- When the plan ends, the page stays visible but ordering stops. Menu, orders and reviews are kept, and the owner can still use the kitchen board and renew.
+- The platform charges owners only. Guests pay the restaurant at the table or counter, and the platform takes no commission.
+
+## Quick start
+
+Requirements: Node 22.16+ and MongoDB 7 (Docker is the easiest way).
+
+```bash
+npm install                 # root helper (concurrently)
+npm run install:all         # installs client and server
+npm run db:up               # starts MongoDB in Docker (or use your own / Atlas)
+
+cp server/.env.example server/.env
+cp client/.env.example client/.env
+
+npm run dev                 # API on :5000, web app on :3000
+```
+
+Open http://localhost:3000. In development the API adds a free sample restaurant, `spice-route`, on first start (`AUTO_SEED=true`). Payments run in **test mode** (nobody is charged) until you add Razorpay keys.
+
+**Just want to see the design, with no database?** `npm run demo` starts the client alone with three sample restaurants kept in your browser. Sign in with the Guest, Owner or Admin buttons, or register a new owner and open a restaurant. Never enable demo mode on a real deployment.
+
+### Create the platform admin
+
+Put these in `server/.env`, restart the API, then clear the password again:
+
+```
+ADMIN_EMAIL=you@example.com
+ADMIN_PASSWORD=a-unique-password-12+chars
+```
+
+Owners and guests register themselves. (`OWNER_EMAIL`/`OWNER_PASSWORD` can still pre-create an owner, which also becomes the owner of the sample restaurant.)
+
+## Taking real payments (Razorpay)
+
+1. Create a Razorpay account and copy the **Key ID** and **Key Secret** into `server/.env` (`RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`). Use test keys first.
+2. In the Razorpay dashboard add a webhook to `https://YOUR-API/api/billing/webhook` for `payment.captured`, set a secret, and put it in `RAZORPAY_WEBHOOK_SECRET`. This activates the plan even if the owner closes the tab right after paying.
+3. Restart the API. Owners now pay through Razorpay Checkout (UPI, cards, netbanking).
+
+How it is protected: the server creates the Razorpay order and fixes the amount (`PLAN_PRICE_INR`); the browser cannot change the price. A payment activates a restaurant only after the checkout signature (or the signed webhook) is verified, and each payment can be applied only once.
+
+Without keys: development uses a clearly labelled test mode. In production, with no keys, owners see "Payments are not set up" and no plan can be activated. Test mode cannot be switched on in production.
+
+## Guest payments: money goes to the restaurant that took the order
+
+Two separate payments exist, and they use different Razorpay accounts:
+
+| Payment | Who pays | Whose Razorpay account receives it |
+| --- | --- | --- |
+| Owner plan (₹99 / 30 days) | Restaurant owner | **The platform's** (the keys in `server/.env`) |
+| Food order | Guest | **That restaurant's own** (keys the owner saves in Owner > Online payments) |
+
+So an order at restaurant B settles only in B's Razorpay account and bank, an order at C only in C's. The platform never holds guests' money.
+
+How it works:
+
+1. The owner opens **Owner > Online payments** and pastes their Razorpay Key ID and Secret (optionally a webhook secret). The server checks the keys with Razorpay, then stores them AES-256-GCM encrypted. The secret is never sent back to the browser.
+2. Guests of that restaurant then see **Pay online** at checkout. The server creates the Razorpay order with *that restaurant's* keys and the total it calculates itself, so the browser cannot change the price.
+3. The order stays **Awaiting payment** and is hidden from the kitchen until the payment is confirmed (checkout signature, or the restaurant's signed webhook). A confirmed payment from another restaurant's keys is rejected. If the guest closes the window they can pay or cancel from the order page.
+4. Paid orders show **PAID ONLINE** on the kitchen board. Online payment is optional: restaurants without keys keep "pay at the counter / at the table".
+
+Setup notes:
+
+- Set `SECRETS_KEY` in `server/.env` (for example `openssl rand -base64 32`) and **never change it**, or saved keys cannot be decrypted. It is required in production.
+- Optional webhook, per restaurant: `https://YOUR-API/api/billing/webhook/RESTAURANT-SLUG` for `payment.captured` (shown on the Online payments page). It confirms payments even if the guest closes the page.
+- Refunds are made from the restaurant's own Razorpay dashboard. Paid orders cannot be cancelled in the app.
+- Start with Razorpay **test** keys.
+- Possible upgrade: Razorpay Route (linked accounts) lets the platform collect and split payments, but needs Razorpay approval and KYC for every restaurant. The current design avoids that.
+
+## Configuration
+
+| File | Variable | Meaning |
+| --- | --- | --- |
+| `server/.env` | `APP_ORIGIN` | Exact browser origin(s) of the client, comma separated. Used for CORS and CSRF checks. |
+| | `MONGODB_URI` | Database connection string. |
+| | `PLAN_PRICE_INR`, `PLAN_PERIOD_DAYS` | Price (default 99) and length (default 30 days) of one plan period. |
+| | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | Platform account for the owner plan. See above. |
+| | `SECRETS_KEY` | Encrypts restaurants' saved Razorpay keys. Required in production; never change it. |
+| | `COOKIE_SAMESITE` | `lax` when client and API share a site; `none` when they are on different sites (needs HTTPS). |
+| | `TRUST_PROXY_HOPS` | Set to `1` behind one reverse proxy (Render, Railway, Nginx). |
+| | `OPENAI_API_KEY` | Optional. Enables the AI assistant. |
+| `client/.env` | `VITE_API_URL` | Full API URL including `/api`. |
+| | `VITE_PUBLIC_URL` | Public address of the site. Printed on the table QR codes, so set it before printing. |
+
+### Deploying separately
+
+1. **API** (Render, Railway, Fly, a VPS): build `server/Dockerfile` or run `npm start`. Set `NODE_ENV=production`, `APP_ORIGIN=https://your-site.example`, `MONGODB_URI`, the Razorpay keys, and `TRUST_PROXY_HOPS=1`. If the API is on a different site than the web app (for example `*.vercel.app` and `*.onrender.com`), also set `COOKIE_SAMESITE=none`.
+2. **Web app** (Vercel, Netlify, Cloudflare Pages, or `client/Dockerfile` with nginx): set `VITE_API_URL=https://your-api.example/api` and `VITE_PUBLIC_URL=https://your-site.example`, run `npm run build`, serve `client/dist` with a fallback to `index.html`.
+
+### Upgrading an existing single-restaurant database
+
+On start the API converts the old single restaurant into the first shop (same address, `spice-route` for the sample), attaches its menu, orders, staff and uploaded documents to it, and grants it one free plan period. If you use MongoDB Atlas vector search, recreate the `restro_chunks` index from `server/src/atlas-index.json` (it gained a `restaurantId` filter).
+
+## API summary
+
+```
+GET  /api/plan                                     price, period, payment mode
+GET  /api/restaurants?q=                           public directory (live restaurants only)
+POST /api/restaurants                              owner: create a restaurant (hidden until paid)
+GET  /api/my/restaurants                           owner: my restaurants
+GET  /api/me/overview                              me, my orders, (admin: all restaurants and accounts)
+GET  /api/restaurants/:slug/state                  storefront data (owners also get orders and staff)
+GET  /api/restaurants/:slug/reviews                real guest reviews
+POST /api/restaurants/:slug/orders                 place an order (dine-in with table, or takeaway)
+PATCH /api/restaurants/:slug/orders/:id            kitchen status (owner) / rating (guest) / cancel
+PUT  /api/restaurants/:slug, /tables               owner: details and categories, number of tables
+POST|PATCH|DELETE /api/restaurants/:slug/menu...   owner: dishes
+POST /api/restaurants/:slug/subscription           owner: start a plan payment
+POST /api/restaurants/:slug/subscription/verify    owner: confirm the payment
+POST /api/billing/webhook                          Razorpay webhook (owner plan)
+POST /api/billing/webhook/:slug                    Razorpay webhook (that restaurant's orders)
+PUT/DELETE /api/restaurants/:slug/payments         owner: connect / remove the restaurant's Razorpay keys
+POST /api/restaurants/:slug/orders/:id/pay         guest: start or restart payment of an order
+POST /api/restaurants/:slug/orders/:id/pay/verify  guest: confirm the payment
+PATCH /api/admin/restaurants/:slug                 admin: suspend or restore
+POST /api/ai/chat                                  assistant, scoped to one restaurant (body.slug)
+```
+
+Every owner route checks that the signed-in user owns that restaurant, and every query is filtered by restaurant, so one restaurant can never read or change another's data.
+
+## Tests
+
+```bash
+npm test             # server (no database needed) + client tests
+npm run test:all     # also runs the API integration tests against MongoDB
+```
+
+`server/tests/platform.test.js` covers the multi-restaurant rules (hidden until paid, plan expiry, payment verification and webhook, isolation between restaurants, upgrade of old data) using an in-memory database stand-in. `integration.test.js` and `setup.test.js` need a real MongoDB (they start an in-memory one, which downloads MongoDB once).
+
+## Notes
+
+- Dish photos are not bundled. Add a photo link per dish in Owner > Menu, or keep the drawn plates.
+- Sample contact details on the demo and sample restaurants are placeholders.
+- Guests pay in the restaurant, or online if the restaurant connected Razorpay. The app never sees card details.
+- Real Razorpay and MongoDB were not available where this was built. The payment logic is tested against an in-memory database and a stand-in gateway, so try it with Razorpay test keys before going live.

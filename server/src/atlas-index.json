@@ -1,0 +1,13 @@
+{
+  "name": "restro_chunks",
+  "type": "vectorSearch",
+  "definition": {
+    "fields": [
+      { "type": "vector", "path": "embedding", "numDimensions": 1536, "similarity": "cosine" },
+      { "type": "filter", "path": "visibility" },
+      { "type": "filter", "path": "restaurantId" },
+      { "type": "filter", "path": "source" },
+      { "type": "filter", "path": "active" }
+    ]
+  }
+}

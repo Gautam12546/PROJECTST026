@@ -1,0 +1,22 @@
+{
+  "name": "restro",
+  "version": "3.0.0",
+  "private": true,
+  "description": "Restaurant ordering platform: independent client (React) and server (Express + MongoDB).",
+  "scripts": {
+    "install:all": "npm --prefix server install && npm --prefix client install",
+    "dev": "concurrently -n api,web -c yellow,cyan \"npm --prefix server run dev\" \"npm --prefix client run dev\"",
+    "dev:server": "npm --prefix server run dev",
+    "dev:client": "npm --prefix client run dev",
+    "demo": "npm --prefix client run dev:demo",
+    "build": "npm --prefix client run build",
+    "test": "npm --prefix server run test:unit && npm --prefix client test",
+    "test:all": "npm --prefix server test && npm --prefix client test",
+    "db:up": "docker compose up -d",
+    "db:down": "docker compose down"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  },
+  "engines": { "node": ">=22.16.0" }
+}

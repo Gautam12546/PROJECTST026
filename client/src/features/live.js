@@ -1,0 +1,160 @@
+import { create } from 'zustand'
+import toast from 'react-hot-toast'
+import api from '@services/api'
+
+const CONTEXT_KEY = 'restro:context'
+const freshCart = (slug = null) => ({ slug, type: 'dine-in', tableId: null, items: {} })
+const remembered = () => {
+  try {
+    return JSON.parse(localStorage.getItem(CONTEXT_KEY) || '{}')
+  } catch {
+    return {}
+  }
+}
+const remember = (slug, cart) => {
+  try {
+    localStorage.setItem(CONTEXT_KEY, JSON.stringify({ slug, cart }))
+  } catch {
+    // Private mode: the cart simply will not survive a reload.
+  }
+}
+// Everything that belongs to one restaurant. Reset whenever the restaurant changes.
+const emptyShop = () => ({ restaurant: {}, menu: [], staff: [], tables: [], categories: [], shopOrders: [], shopLoaded: false, notFound: false })
+const emptyAccount = () => ({ orders: [], shops: [], restaurants: [], accounts: [], tickets: [] })
+
+let generation = 0,
+  request = 0
+export const useLive = create((set, get) => {
+  async function refresh() {
+    const version = ++request
+    const slug = get().slug
+    try {
+      const [overview, shop] = await Promise.all([
+        api.get('/me/overview').then((r) => r.data),
+        slug
+          ? api
+              .get(`/restaurants/${slug}/state`)
+              .then((r) => r.data)
+              .catch((e) => (e.response?.status === 404 ? null : Promise.reject(e)))
+          : null,
+      ])
+      if (version !== request || slug !== get().slug) return
+      if ((overview.viewer || 'visitor') !== get().identity) {
+        // The signed-in account changed (for example in another tab): start clean.
+        window.location.reload()
+        return
+      }
+      set({
+        ...emptyAccount(),
+        ...overview,
+        ...(slug
+          ? shop
+            ? { ...emptyShop(), restaurant: shop.restaurant, menu: shop.menu, staff: shop.staff, tables: shop.tables, categories: shop.categories, shopOrders: shop.orders, shopLoaded: true }
+            : { ...emptyShop(), notFound: true }
+          : emptyShop()),
+        ready: true,
+        error: '',
+      })
+    } catch (e) {
+      if (version === request) set({ error: e.message })
+    }
+  }
+  async function mutate(method, url, data, { scoped = true } = {}) {
+    const current = generation
+    const slug = get().slug
+    try {
+      const result = await api.request({ method, url: scoped ? `/restaurants/${slug}${url}` : url, data })
+      if (current !== generation) return false
+      await refresh()
+      return result.data || true
+    } catch (e) {
+      toast.error(e.message)
+      return false
+    }
+  }
+  const saved = remembered()
+  return {
+    ...emptyShop(),
+    ...emptyAccount(),
+    slug: saved.slug || null,
+    cart: saved.cart?.slug === saved.slug ? { ...freshCart(saved.slug), ...saved.cart } : freshCart(saved.slug || null),
+    identity: null,
+    ready: false,
+    error: '',
+    refresh,
+    clear() {
+      generation++
+      request++
+      set({ ...emptyShop(), ...emptyAccount(), cart: freshCart(get().slug), identity: null, ready: false })
+    },
+    start(identity) {
+      generation++
+      request++
+      set({ ...emptyShop(), ...emptyAccount(), identity, ready: false })
+      return refresh()
+    },
+    /** Choose which restaurant the screens are showing. Safe to call on every render of a restaurant page. */
+    select(slug) {
+      if (!slug || (get().slug === slug && (get().shopLoaded || get().notFound))) return
+      const cart = get().cart.slug && get().cart.slug !== slug ? freshCart(slug) : { ...get().cart, slug }
+      generation++
+      set({ ...emptyShop(), slug, cart })
+      remember(slug, cart)
+      return refresh()
+    },
+    addToCart(id, delta = 1) {
+      const cart = get().cart
+      const items = { ...cart.items }
+      items[id] = Math.min(20, (items[id] || 0) + delta)
+      if (items[id] <= 0) delete items[id]
+      const next = { ...cart, slug: get().slug, items }
+      set({ cart: next })
+      remember(get().slug, next)
+    },
+    setTable(tableId) {
+      const next = { ...get().cart, slug: get().slug, tableId, type: 'dine-in' }
+      set({ cart: next })
+      remember(get().slug, next)
+    },
+    setOrderType(type) {
+      const cart = get().cart
+      const next = { ...cart, slug: get().slug, type, tableId: type === 'takeaway' ? null : cart.tableId }
+      set({ cart: next })
+      remember(get().slug, next)
+    },
+    async placeOrder({ type = 'dine-in', tableId, note, payment }) {
+      const items = Object.entries(get().cart.items)
+        .filter(([id]) => get().menu.some((m) => m.id === id && m.available))
+        .map(([id, qty]) => ({ id, qty }))
+      const body = { type, note, payment, items, ...(type === 'dine-in' ? { tableId } : {}) }
+      const order = await mutate('post', '/orders', body)
+      if (order) {
+        set({ cart: freshCart(get().slug) })
+        remember(get().slug, get().cart)
+      }
+      return order
+    },
+    setStatus: (id, status) => mutate('patch', '/orders/' + id, { status }),
+    rateOrder(id, rating, review) {
+      // A guest can rate an order at a restaurant other than the one on screen.
+      const slug = get().orders.find((o) => o.id === id)?.restaurantSlug || get().slug
+      return mutate('patch', `/restaurants/${slug}/orders/${id}`, review ? { rating, review } : { rating }, { scoped: false })
+    },
+    addItem: (dish) => mutate('post', '/menu', dish),
+    updateItem: (id, body) => mutate('patch', '/menu/' + id, body),
+    removeItem: (id) => mutate('delete', '/menu/' + id),
+    updateRestaurant: (body) => mutate('put', '', body),
+    // The restaurant's own Razorpay account: guest payments settle there.
+    savePayments: (body) => mutate('put', '/payments', body),
+    removePayments: () => mutate('delete', '/payments'),
+    setTables: (tables) => mutate('put', '/tables', { tables }),
+    addStaff: (body) => mutate('post', '/staff', body),
+    removeStaff: (id) => mutate('delete', '/staff/' + id),
+    // Platform
+    async createShop(body) {
+      const result = await mutate('post', '/restaurants', body, { scoped: false })
+      return result && result !== true ? result : false
+    },
+    suspendShop: (slug, suspended) => mutate('patch', `/admin/restaurants/${slug}`, { suspended }, { scoped: false }),
+  }
+})

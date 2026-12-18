@@ -1,0 +1,45 @@
+import { useState } from 'react'
+import toast from 'react-hot-toast'
+import { PageHeader, Field } from '@components/ui/kit'
+import { useRestaurant } from '@features/store'
+
+const FIELDS = [
+  ['name', 'Restaurant name', 'text', true],
+  ['tagline', 'Tagline', 'text', false],
+  ['cuisine', 'Cuisine line', 'text', true],
+  ['hours', 'Opening hours', 'text', true],
+  ['address', 'Address', 'text', true],
+  ['phone', 'Phone', 'tel', false],
+  ['email', 'Email', 'email', false],
+]
+
+export default function OwnerRestaurant() {
+  const { restaurant, categories, updateRestaurant } = useRestaurant()
+  const [form, setForm] = useState({ tagline: '', phone: '', email: '', about: '', ...restaurant })
+  const [cats, setCats] = useState(categories.join(', '))
+  const set = (k) => (e) => setForm({ ...form, [k]: e.target.value })
+  return (
+    <>
+      <PageHeader title="Restaurant" text="These details appear on your restaurant page, menu and footer. Your web address stays the same so printed QR codes keep working." />
+      <form
+        className="panel p-6 space-y-5 max-w-2xl"
+        onSubmit={async (e) => {
+          e.preventDefault()
+          const { slug: _slug, id: _id, plan: _plan, acceptingOrders: _a, suspended: _s, createdAt: _c, ...info } = form
+          const list = [...new Set(cats.split(',').map((c) => c.trim()).filter(Boolean))]
+          if (!list.length) return toast.error('Add at least one menu category')
+          if ((await updateRestaurant({ ...info, categories: list })) === false) return
+          toast.success('Details saved')
+        }}
+      >
+        {FIELDS.map(([k, label, type, required]) => (
+          <Field key={k} label={label} id={k}><input id={k} type={type} className="input" required={required} value={form[k] ?? ''} onChange={set(k)} /></Field>
+        ))}
+        <Field label="Menu categories" id="cats"><input id="cats" className="input" required value={cats} onChange={(e) => setCats(e.target.value)} placeholder="Starters, Mains, Desserts, Drinks" /></Field>
+        <p className="text-xs text-restro-text-muted -mt-3">Separate with commas. Up to 12. Dishes keep their category even if you remove it here.</p>
+        <Field label="About" id="about"><textarea id="about" rows="4" className="input" value={form.about ?? ''} onChange={set('about')} /></Field>
+        <button className="btn-primary">Save details</button>
+      </form>
+    </>
+  )
+}

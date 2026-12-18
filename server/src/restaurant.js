@@ -1,0 +1,340 @@
+import { Router } from 'express'
+import { randomUUID } from 'node:crypto'
+import { z } from 'zod'
+import { id, clean, fail, restrict } from './config.js'
+import { ARTS, DEFAULT_CATEGORIES, LOOK, LOOK_FALLBACK, defaultTables } from './data/seed.js'
+import { startCheckout } from './payments.js'
+import { isManager, manage, planStatus, shapeShop, shopLoader, slugSchema, slugify } from './tenant.js'
+
+const hex = z.string().regex(/^#[\da-fA-F]{6}$/)
+// Photos are optional; a dish without one gets a drawn plate. Only web or same-site paths are accepted.
+const image = z
+  .string()
+  .trim()
+  .max(500)
+  .refine((v) => v === '' || /^https?:\/\//i.test(v) || v.startsWith('/'), 'Use an http(s) link or a /path.')
+const category = clean(30)
+
+const item = z
+  .object({
+    name: clean(120),
+    category,
+    price: z.number().int().min(1).max(100000),
+    desc: z.string().trim().max(250).default(''),
+    available: z.boolean().default(true),
+    tags: z.array(clean(30)).max(12).default([]),
+    prep: z.number().int().min(0).max(600).default(15),
+    art: z.enum(ARTS).optional(),
+    colors: z.array(hex).length(3).optional(),
+    image: image.default(''),
+  })
+  .strict()
+const staffMember = z
+  .object({
+    name: clean(80),
+    email: z.string().trim().email().max(254),
+    role: z.enum(['Floor', 'Kitchen', 'Manager']),
+  })
+  .strict()
+const categories = z
+  .array(category)
+  .min(1)
+  .max(12)
+  .refine((list) => new Set(list.map((c) => c.toLowerCase())).size === list.length, 'Category names must be different.')
+const info = z.object({
+  name: clean(80),
+  address: clean(200),
+  hours: clean(120),
+  cuisine: z.string().trim().max(120).default(''),
+  about: z.string().trim().max(1000).default(''),
+  tagline: z.string().trim().max(120).default(''),
+  phone: z.string().trim().max(30).default(''),
+  email: z.union([z.literal(''), z.string().trim().email().max(254)]).default(''),
+  categories: categories.optional(),
+})
+const created = info
+  .extend({
+    address: z.string().trim().max(200).default(''),
+    hours: z.string().trim().max(120).default('12:00 pm to 11:00 pm'),
+    slug: slugSchema.optional(),
+    tables: z.number().int().min(1).max(60).default(8),
+  })
+  .strict()
+const tablesSchema = z
+  .array(z.object({ id: z.number().int().min(1).max(999), seats: z.number().int().min(1).max(30) }).strict())
+  .min(1)
+  .max(60)
+  .refine((list) => new Set(list.map((t) => t.id)).size === list.length, 'Table numbers must be different.')
+const orderSchema = z
+  .object({
+    type: z.enum(['dine-in', 'takeaway']).default('dine-in'),
+    note: z.string().trim().max(200).default(''),
+    payment: z.enum(['table', 'counter', 'online']),
+    tableId: z.number().int().nullish(),
+    items: z
+      .array(z.object({ id, qty: z.number().int().min(1).max(20) }).strict())
+      .min(1)
+      .max(100),
+  })
+  .strict()
+const publicName = (name = '') => {
+  const [first, ...rest] = String(name).trim().split(/\s+/)
+  return rest.length ? `${first} ${rest.at(-1)[0].toUpperCase()}.` : first || 'Guest'
+}
+const MAX_SHOPS_PER_OWNER = 5
+const MAX_DISHES = 300
+
+export function restaurant(db, cfg, adapters = {}) {
+  const r = Router()
+  const shops = db.collection('restaurants'),
+    menu = db.collection('menu'),
+    orders = db.collection('orders'),
+    staff = db.collection('staff')
+  const noId = { projection: { _id: 0 } }
+  const load = shopLoader(db)
+  const owns = restrict('owner', 'admin')
+
+  // ---- Platform level ----------------------------------------------------------------------
+
+  // Public directory: only restaurants with a live plan are listed.
+  r.get('/restaurants', async (req, res) => {
+    const q = String(req.query.q || '').trim().slice(0, 60).toLowerCase()
+    const rows = await shops.find({}).sort({ createdAt: -1 }).limit(400).toArray()
+    const list = rows
+      .filter((s) => planStatus(s) === 'active')
+      .filter((s) => !q || [s.name, s.cuisine, s.address, s.tagline].join(' ').toLowerCase().includes(q))
+      .slice(0, 60)
+      .map((s) => ({ slug: s.slug, name: s.name, tagline: s.tagline || '', cuisine: s.cuisine || '', address: s.address || '' }))
+    res.json(list)
+  })
+
+  r.post('/restaurants', owns, async (req, res) => {
+    const input = created.parse(req.body)
+    if (req.user.role === 'owner' && (await shops.countDocuments({ ownerId: req.user._id })) >= MAX_SHOPS_PER_OWNER)
+      fail(409, `You can run up to ${MAX_SHOPS_PER_OWNER} restaurants from one account.`)
+    const { slug: wanted, tables, ...rest } = input
+    const base = wanted || slugify(input.name)
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const slug = attempt === 0 ? base : wanted ? fail(409, 'This web address is taken. Try another.') : `${base}-${attempt + 1}`.slice(0, 40)
+      const shop = {
+        _id: randomUUID(),
+        slug,
+        ownerId: req.user._id,
+        ...rest,
+        categories: rest.categories || DEFAULT_CATEGORIES,
+        tables: defaultTables(tables),
+        plan: { paidUntil: null },
+        suspended: false,
+        createdAt: Date.now(),
+      }
+      try {
+        await shops.insertOne(shop)
+        return res.status(201).json({ slug })
+      } catch (e) {
+        if (e.code !== 11000) throw e
+      }
+    }
+    fail(409, 'Could not find a free web address. Try another name.')
+  })
+
+  r.get('/my/restaurants', owns, async (req, res) => {
+    const rows = await shops.find(req.user.role === 'admin' ? {} : { ownerId: req.user._id }).sort({ createdAt: 1 }).limit(100).toArray()
+    res.json(rows.map((s) => shapeShop(s, true)))
+  })
+
+  // Everything about the signed-in person that does not belong to one restaurant.
+  r.get('/me/overview', async (req, res) => {
+    const u = req.user
+    if (!u) return res.json({ viewer: null, shops: [], orders: [], accounts: [], tickets: [], restaurants: [] })
+    const admin = u.role === 'admin'
+    const [mine, myOrders, accounts, tickets, everyShop] = await Promise.all([
+      u.role === 'customer' ? [] : shops.find(admin ? {} : { ownerId: u._id }).sort({ createdAt: 1 }).limit(100).toArray(),
+      orders.find({ userId: u._id }, noId).sort({ createdAt: -1 }).limit(200).toArray(),
+      admin ? db.collection('users').find({}, { projection: { _id: 0, email: 1, name: 1, role: 1 } }).limit(500).toArray() : [],
+      admin ? db.collection('tickets').find({}).sort({ createdAt: -1 }).limit(50).toArray() : [],
+      admin ? shops.find({}).sort({ createdAt: -1 }).limit(500).toArray() : [],
+    ])
+    res.json({
+      viewer: u._id,
+      shops: mine.map((s) => shapeShop(s, true)),
+      orders: myOrders,
+      accounts,
+      tickets,
+      restaurants: everyShop.map((s) => shapeShop(s, true)),
+    })
+  })
+
+  r.patch('/admin/restaurants/:slug', restrict('admin'), async (req, res) => {
+    const { suspended } = z.object({ suspended: z.boolean() }).strict().parse(req.body)
+    const hit = await shops.updateOne({ slug: String(req.params.slug) }, { $set: { suspended } })
+    if (!hit.matchedCount) fail(404, 'Restaurant not found.')
+    res.sendStatus(204)
+  })
+
+  // ---- One restaurant ----------------------------------------------------------------------
+
+  const one = Router({ mergeParams: true })
+  one.use(load)
+
+  one.get('/state', async (req, res) => {
+    const { shop, user } = req
+    const manager = isManager(user, shop)
+    const [items, records, team] = await Promise.all([
+      menu.find({ restaurantId: shop._id }, noId).limit(MAX_DISHES).toArray(),
+      manager ? orders.find({ restaurantId: shop._id, status: { $ne: 'pending_payment' } }, noId).sort({ createdAt: -1 }).limit(500).toArray() : [],
+      manager ? staff.find({ restaurantId: shop._id }, noId).toArray() : [],
+    ])
+    res.json({
+      restaurant: shapeShop(shop, manager),
+      menu: items,
+      orders: records,
+      staff: team,
+      tables: shop.tables || [],
+      categories: shop.categories || DEFAULT_CATEGORIES,
+    })
+  })
+
+  // Public: real guest reviews only. Nothing is invented when there are none.
+  one.get('/reviews', async (req, res) => {
+    const restaurantId = req.shop._id
+    const [list, stats] = await Promise.all([
+      orders
+        .find(
+          { restaurantId, review: { $type: 'string', $ne: '' }, rating: { $gte: 1 } },
+          { projection: { _id: 0, rating: 1, review: 1, customerName: 1, createdAt: 1 } },
+        )
+        .sort({ createdAt: -1 })
+        .limit(12)
+        .toArray(),
+      orders
+        .aggregate([
+          { $match: { restaurantId, rating: { $gte: 1 } } },
+          { $group: { _id: null, count: { $sum: 1 }, average: { $avg: '$rating' } } },
+        ])
+        .toArray(),
+    ])
+    res.json({
+      count: stats[0]?.count || 0,
+      average: stats[0] ? Math.round(stats[0].average * 10) / 10 : null,
+      reviews: list.map(({ customerName, ...rest }) => ({ ...rest, name: publicName(customerName) })),
+    })
+  })
+
+  one.post('/orders', restrict(), async (req, res) => {
+    const { shop } = req
+    if (planStatus(shop) !== 'active') fail(403, 'This restaurant is not taking orders right now.')
+    const input = orderSchema.parse(req.body)
+    if (input.payment === 'online' && !shop.payments?.keyId) fail(400, 'This restaurant does not accept online payment.')
+    if (input.type === 'dine-in' && !(shop.tables || []).some((t) => t.id === input.tableId))
+      fail(400, 'Choose a valid table.')
+    // Merge repeated lines so a dish listed twice is priced once.
+    const wanted = new Map()
+    for (const line of input.items) wanted.set(line.id, Math.min(20, (wanted.get(line.id) || 0) + line.qty))
+    const dishes = await menu.find({ restaurantId: shop._id, id: { $in: [...wanted.keys()] }, available: true }).toArray()
+    if (dishes.length !== wanted.size) fail(409, 'A dish is unavailable. Check your cart.')
+    const lines = [...wanted].map(([id, qty]) => {
+      const { name, price } = dishes.find((m) => m.id === id)
+      return { id, qty, name, price }
+    })
+    const order = {
+      ...input,
+      tableId: input.type === 'takeaway' ? null : input.tableId,
+      id: randomUUID(),
+      restaurantId: shop._id,
+      restaurantSlug: shop.slug,
+      restaurantName: shop.name,
+      items: lines,
+      userId: req.user._id,
+      customerId: req.user.email,
+      customerName: req.user.name,
+      createdAt: Date.now(),
+      // An online order reaches the kitchen only after the guest's payment is confirmed.
+      status: input.payment === 'online' ? 'pending_payment' : 'placed',
+      ...(input.payment === 'online' ? { paymentStatus: 'unpaid' } : {}),
+      total: lines.reduce((n, l) => n + l.qty * l.price, 0),
+    }
+    await orders.insertOne(order)
+    if (input.payment !== 'online') return res.status(201).json({ id: order.id })
+    try {
+      res.status(201).json({ id: order.id, payment: await startCheckout(db, cfg, adapters, shop, order) })
+    } catch (e) {
+      await orders.deleteOne({ id: order.id })
+      throw e
+    }
+  })
+
+  one.patch('/orders/:id', restrict(), async (req, res) => {
+    const change = z
+      .union([
+        z.object({ rating: z.number().int().min(1).max(5), review: z.string().trim().max(400).optional() }).strict(),
+        z.object({ status: z.enum(['preparing', 'ready', 'served', 'cancelled']) }).strict(),
+      ])
+      .parse(req.body)
+    const match = { id: id.parse(req.params.id), restaurantId: req.shop._id }
+    if (change.rating || change.status === 'cancelled') {
+      // A guest can cancel before the kitchen starts, but not an order they already paid for online
+      // (that needs a refund from the restaurant).
+      Object.assign(match, change.rating
+        ? { userId: req.user._id, status: 'served' }
+        : { userId: req.user._id, status: { $in: ['placed', 'pending_payment'] }, paymentStatus: { $ne: 'paid' } })
+    } else {
+      if (!isManager(req.user, req.shop)) fail(403, 'Kitchen access required.')
+      match.status = { preparing: 'placed', ready: 'preparing', served: 'ready' }[change.status]
+    }
+    const result = await orders.updateOne(match, { $set: change })
+    if (!result.matchedCount) fail(409, 'Order unavailable or already updated.')
+    res.sendStatus(204)
+  })
+
+  // ---- Owner tools for this restaurant -----------------------------------------------------
+
+  one.put('/', manage, async (req, res) => {
+    const { categories: next, ...rest } = info.parse(req.body)
+    await shops.updateOne({ _id: req.shop._id }, { $set: { ...rest, ...(next ? { categories: next } : {}) } })
+    res.sendStatus(204)
+  })
+
+  one.put('/tables', manage, async (req, res) => {
+    const tables = tablesSchema.parse(req.body?.tables).sort((a, b) => a.id - b.id)
+    await shops.updateOne({ _id: req.shop._id }, { $set: { tables } })
+    res.sendStatus(204)
+  })
+
+  one.post('/menu', manage, async (req, res) => {
+    const dish = item.parse(req.body)
+    if (!(req.shop.categories || DEFAULT_CATEGORIES).includes(dish.category)) fail(400, 'Choose one of your menu categories.')
+    if ((await menu.countDocuments({ restaurantId: req.shop._id })) >= MAX_DISHES) fail(409, 'Menu is full.')
+    const [art, colors] = LOOK[dish.category] || LOOK_FALLBACK
+    await menu.insertOne({ art, colors, ...dish, id: randomUUID(), restaurantId: req.shop._id })
+    res.sendStatus(201)
+  })
+  one.patch('/menu/:id', manage, async (req, res) => {
+    const patch = item
+      .pick({ name: true, category: true, price: true, available: true, desc: true, image: true, tags: true, prep: true })
+      .partial()
+      .parse(req.body)
+    if (!Object.keys(patch).length) fail(400, 'Nothing to change.')
+    if (patch.category && !(req.shop.categories || DEFAULT_CATEGORIES).includes(patch.category))
+      fail(400, 'Choose one of your menu categories.')
+    const hit = await menu.updateOne({ id: id.parse(req.params.id), restaurantId: req.shop._id }, { $set: patch })
+    if (!hit.matchedCount) fail(404, 'Dish not found.')
+    res.sendStatus(204)
+  })
+  one.post('/staff', manage, async (req, res) => {
+    await staff.insertOne({ ...staffMember.parse(req.body), id: randomUUID(), restaurantId: req.shop._id })
+    res.sendStatus(201)
+  })
+  for (const [path, collection] of [
+    ['menu', menu],
+    ['staff', staff],
+  ]) {
+    one.delete('/' + path + '/:id', manage, async (req, res) => {
+      const hit = await collection.deleteOne({ id: id.parse(req.params.id), restaurantId: req.shop._id })
+      if (!hit.deletedCount) fail(404, 'Record not found.')
+      res.sendStatus(204)
+    })
+  }
+
+  r.use('/restaurants/:slug', one)
+  return r
+}

@@ -1,0 +1,133 @@
+import { Router } from 'express'
+import { z } from 'zod'
+import { id, fail, restrict } from './config.js'
+import { gatewayFor, checkoutSignatureOk, hmac, safeEqual } from './billing.js'
+import { seal, unseal } from './secrets.js'
+import { manage, shopLoader } from './tenant.js'
+
+/**
+ * Guests' online payments. Each restaurant connects ITS OWN Razorpay account, and every order is created
+ * with that restaurant's keys, so the money settles in that restaurant's account and nowhere else.
+ * The platform never receives or holds guests' money.
+ */
+
+export const keysOf = (cfg, shop) => {
+  const p = shop.payments
+  if (!p?.keyId || !p.secretSealed) return null
+  return { keyId: p.keyId, keySecret: unseal(cfg, p.secretSealed) }
+}
+
+/** Creates (or reuses) the Razorpay order for a pending order, using the restaurant's own keys. */
+export async function startCheckout(db, cfg, adapters, shop, order) {
+  const keys = keysOf(cfg, shop)
+  if (!keys) fail(400, 'This restaurant does not accept online payment.')
+  let gatewayOrderId = order.gatewayOrderId
+  const amount = order.total * 100
+  if (!gatewayOrderId) {
+    try {
+      const remote = await gatewayFor(adapters, keys.keyId, keys.keySecret).createOrder({
+        amount,
+        receipt: order.id,
+        notes: { restaurant: shop.slug, order: order.id },
+      })
+      gatewayOrderId = remote.id
+    } catch (e) {
+      console.error('Restaurant payment order failed', shop.slug, e.status || '', e.message)
+      fail(502, 'The payment service is not reachable. Please try again, or pay at the restaurant.')
+    }
+    await db.collection('orders').updateOne({ id: order.id, status: 'pending_payment' }, { $set: { gatewayOrderId } })
+  }
+  return { mode: 'razorpay', keyId: keys.keyId, orderId: gatewayOrderId, amount, currency: 'INR' }
+}
+
+/** Moves an order from "awaiting payment" to "placed" exactly once. */
+const settleOrder = (db, filter, gatewayPaymentId) =>
+  db
+    .collection('orders')
+    .updateOne(
+      { ...filter, status: 'pending_payment' },
+      { $set: { status: 'placed', paymentStatus: 'paid', paidAt: Date.now(), gatewayPaymentId: gatewayPaymentId || null } },
+    )
+
+const keysSchema = z
+  .object({
+    keyId: z.string().trim().regex(/^rzp_(test|live)_[A-Za-z0-9]{8,40}$/, 'That does not look like a Razorpay Key ID (rzp_test_… or rzp_live_…).'),
+    keySecret: z.string().trim().min(10).max(80),
+    webhookSecret: z.string().trim().max(80).optional(),
+  })
+  .strict()
+
+export function paymentsRouter(db, cfg, adapters = {}) {
+  const r = Router()
+  const shops = db.collection('restaurants')
+  const orders = db.collection('orders')
+  const load = shopLoader(db)
+
+  // Razorpay calls this for a restaurant's own payments (covers a guest who closes the page after paying).
+  // Enter this address and a secret in the restaurant's Razorpay dashboard, then save the secret in Online payments.
+  r.post('/billing/webhook/:slug', async (req, res) => {
+    const shop = await shops.findOne({ slug: String(req.params.slug).toLowerCase() })
+    if (!shop?.payments?.webhookSealed) return res.sendStatus(404)
+    const given = req.headers['x-razorpay-signature']
+    if (!req.rawBody || !safeEqual(hmac(unseal(cfg, shop.payments.webhookSealed), req.rawBody), given)) return res.sendStatus(400)
+    const entity = req.body?.payload?.payment?.entity
+    if (['payment.captured', 'order.paid'].includes(req.body?.event) && entity?.order_id) {
+      const order = await orders.findOne({ restaurantId: shop._id, gatewayOrderId: entity.order_id })
+      // Only an exact payment for the full amount confirms the order.
+      if (order && entity.amount === order.total * 100) await settleOrder(db, { id: order.id }, entity.id)
+    }
+    res.sendStatus(200)
+  })
+
+  const shop = Router({ mergeParams: true })
+  shop.use(restrict(), load)
+
+  shop.put('/payments', manage, async (req, res) => {
+    const b = keysSchema.parse(req.body)
+    let accepted
+    try {
+      accepted = await gatewayFor(adapters, b.keyId, b.keySecret).ping()
+    } catch {
+      fail(502, 'Razorpay could not be reached to check these keys. Please try again.')
+    }
+    if (!accepted) fail(400, 'Razorpay did not accept these keys. Copy the Key ID and Key Secret again from your Razorpay dashboard.')
+    const payments = {
+      keyId: b.keyId,
+      secretSealed: seal(cfg, b.keySecret),
+      webhookSealed: b.webhookSecret ? seal(cfg, b.webhookSecret) : null,
+      mode: b.keyId.startsWith('rzp_live_') ? 'live' : 'test',
+      connectedAt: Date.now(),
+    }
+    await shops.updateOne({ _id: req.shop._id }, { $set: { payments } })
+    res.sendStatus(204)
+  })
+  shop.delete('/payments', manage, async (req, res) => {
+    await shops.updateOne({ _id: req.shop._id }, { $unset: { payments: '' } })
+    res.sendStatus(204)
+  })
+
+  // Guest: start (or restart) payment for their own unpaid online order.
+  const mine = async (req) => {
+    const order = await orders.findOne({ id: id.parse(req.params.id), restaurantId: req.shop._id, userId: req.user._id })
+    if (!order) fail(404, 'Order not found.')
+    return order
+  }
+  shop.post('/orders/:id/pay', async (req, res) => {
+    const order = await mine(req)
+    if (order.status !== 'pending_payment') fail(409, 'This order is not waiting for payment.')
+    res.json(await startCheckout(db, cfg, adapters, req.shop, order))
+  })
+  shop.post('/orders/:id/pay/verify', async (req, res) => {
+    const b = z.object({ paymentId: z.string().min(1).max(80), signature: z.string().min(1).max(200) }).strict().parse(req.body)
+    const order = await mine(req)
+    if (order.status !== 'pending_payment') return res.json({ status: order.status, paid: order.paymentStatus === 'paid' })
+    const keys = keysOf(cfg, req.shop)
+    if (!keys || !order.gatewayOrderId || !checkoutSignatureOk(keys.keySecret, order.gatewayOrderId, b.paymentId, b.signature))
+      fail(400, 'Payment could not be verified. If money was deducted it will be confirmed shortly.')
+    await settleOrder(db, { id: order.id }, b.paymentId)
+    res.json({ status: 'placed', paid: true })
+  })
+
+  r.use('/restaurants/:slug', shop)
+  return r
+}

@@ -1,45 +1,185 @@
-import React, { lazy, Suspense, useEffect } from 'react';
-import { BrowserRouter, Routes, Route } from 'react-router-dom';
-import { api } from './api';
-import Auth from './Components/Auth';
+import { Routes, Route, useLocation, useParams, Navigate } from 'react-router-dom'
+import { Suspense, lazy, useEffect } from 'react'
+import Layout from './layouts/Layout'
+import PublicLayout from './layouts/PublicLayout'
+import Skeleton from './components/ui/Skeleton'
+import ErrorBoundary from './components/ui/ErrorBoundary'
+import { useAuth } from '@contexts/AuthContext'
+import { DEMO_MODE } from '@services/config'
+import { useLive } from '@features/live'
+import Assistant from '@features/ai/Assistant'
+import AssistantPage from './pages/AssistantPage'
 
-const Home = lazy(() => import('./Components/home/Home'));
-const Belowbx = lazy(() => import('./Components/Belowbx'));
-const OrderConfirmation = lazy(() => import('./Components/OrderConfirmation'));
-const AdminComponent = lazy(() => import('./Components/AdminComponent'));
-const KitchenDisplay = lazy(() => import('./Components/KitchenDisplay'));
+// Public pages
+const Landing = lazy(() => import('./pages/Landing'))
+const Login = lazy(() => import('./pages/auth/Login'))
+const Register = lazy(() => import('./pages/auth/Register'))
+const ForgotPassword = lazy(() => import('./pages/auth/ForgotPassword'))
+const ResetPassword = lazy(() => import('./pages/auth/ResetPassword'))
+const VerifyEmail = lazy(() => import('./pages/auth/VerifyEmail'))
+const Directory = lazy(() => import('./pages/shop/Directory'))
+const ShopScope = lazy(() => import('./pages/shop/ShopScope'))
+const Storefront = lazy(() => import('./pages/Storefront'))
+const RestaurantMenu = lazy(() => import('./pages/customer/RestaurantMenu'))
+const QRMenu = lazy(() => import('./pages/customer/QRMenu'))
 
-let hasPingedHealth = false;
+// Protected customer pages
+const CustomerDashboard = lazy(() => import('./pages/customer/Dashboard'))
+const CustomerOrders = lazy(() => import('./pages/customer/Orders'))
+const CustomerOrderDetail = lazy(() => import('./pages/customer/OrderDetail'))
+const CustomerCart = lazy(() => import('./pages/customer/Cart'))
+const CustomerCheckout = lazy(() => import('./pages/customer/Checkout'))
+const CustomerProfile = lazy(() => import('./pages/customer/Profile'))
 
-function RouteFallback() {
-  return (
-    <div className="min-h-screen bg-[#101010] text-zinc-300 flex items-center justify-center p-6">
-      <p className="text-sm font-medium">Loading...</p>
-    </div>
-  );
+// Protected owner pages
+const OwnerDashboard = lazy(() => import('./pages/owner/Dashboard'))
+const OwnerRestaurant = lazy(() => import('./pages/owner/Restaurant'))
+const OwnerMenu = lazy(() => import('./pages/owner/Menu'))
+const OwnerOrders = lazy(() => import('./pages/owner/Orders'))
+const OwnerAnalytics = lazy(() => import('./pages/owner/Analytics'))
+const OwnerStaff = lazy(() => import('./pages/owner/Staff'))
+const OwnerQR = lazy(() => import('./pages/owner/QR'))
+const OwnerAIStudio = lazy(() => import('./pages/owner/AIStudio'))
+const OwnerSettings = lazy(() => import('./pages/owner/Settings'))
+const OwnerNewShop = lazy(() => import('./pages/owner/NewShop'))
+const OwnerBilling = lazy(() => import('./pages/owner/Billing'))
+const OwnerPayments = lazy(() => import('./pages/owner/Payments'))
+
+// Admin pages
+const AdminDashboard = lazy(() => import('./pages/admin/Dashboard'))
+
+// 404
+const NotFound = lazy(() => import('./pages/NotFound'))
+
+// Links and QR codes printed by the single-restaurant version keep working.
+const ToMenu = () => <Navigate to={`/r/${useParams().slug}/menu`} replace />
+const ToTable = () => {
+  const { restaurantId, tableId } = useParams()
+  return <Navigate to={`/r/${restaurantId}/table/${tableId}`} replace />
+}
+
+function ScrollManager() {
+  const { pathname, hash } = useLocation()
+  useEffect(() => {
+    if (!hash) {
+      // Do not return the call: some browsers return a promise, which React rejects as an effect result.
+      window.scrollTo(0, 0)
+      return undefined
+    }
+    // The target may not be mounted yet (lazy pages), so retry briefly.
+    let tries = 0
+    const timer = setInterval(() => {
+      const el = document.getElementById(decodeURIComponent(hash.slice(1)))
+      if (el || ++tries > 20) {
+        clearInterval(timer)
+        el?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      }
+    }, 80)
+    return () => clearInterval(timer)
+  }, [pathname, hash])
+  return null
 }
 
 function App() {
-  useEffect(() => {
-    if (hasPingedHealth) return;
-    hasPingedHealth = true;
-    api.get('/health').catch(() => {});
-  }, []);
+  const { pathname } = useLocation()
 
+  const { user, loading, offline } = useAuth()
+  const identity = user?.id || user?.email || 'visitor'
+  const { ready, error, identity: active } = useLive()
+  useEffect(() => {
+    if (DEMO_MODE || loading || offline) return
+    useLive.getState().start(identity)
+    const timer = setInterval(() => {
+      if (!document.hidden) useLive.getState().refresh()
+    }, 15000)
+    return () => clearInterval(timer)
+  }, [identity, loading, offline])
+  if (offline || (!DEMO_MODE && error && !ready))
+    return (
+      <main role="alert" className="max-w-md mx-auto my-20 panel p-8">
+        <h1 className="font-display text-heading-lg">Restaurant unavailable</h1>
+        <p className="my-4">{error || 'Please check your connection and the API service.'}</p>
+        <button className="btn-primary" onClick={() => location.reload()}>
+          Try again
+        </button>
+      </main>
+    )
+  if (loading || (!DEMO_MODE && (!ready || active !== identity))) return <Skeleton />
   return (
-    <BrowserRouter>
-      <Suspense fallback={<RouteFallback />}>
-        <Routes>
-          <Route path="/" element={<Home />} />
-          <Route path="/home/:id" element={<Belowbx />} />
-          <Route path="/t/:token" element={<Belowbx />} />
-          <Route path="/order/:orderToken" element={<OrderConfirmation />} />
-          <Route path="/admin" element={<Auth><AdminComponent /></Auth>} />
-          <Route path="/kitchen" element={<Auth><KitchenDisplay /></Auth>} />
-        </Routes>
-      </Suspense>
-    </BrowserRouter>
-  );
+    <>
+      {error && (
+        <div className="p-3 text-center bg-restro-error-bg text-restro-error" role="status">
+          Could not refresh. Showing the last loaded records.
+        </div>
+      )}
+      <ScrollManager />
+      <ErrorBoundary key={pathname}>
+        <Suspense fallback={<Skeleton />}>
+          <Routes>
+            {/* Public routes with header and footer */}
+            <Route element={<PublicLayout />}>
+              <Route path="/" element={<Landing />} />
+              <Route path="/ai-assistant" element={<AssistantPage />} />
+              <Route path="/restaurants" element={<Directory />} />
+              <Route path="/r/:slug" element={<ShopScope />}>
+                <Route index element={<Storefront />} />
+                <Route path="menu" element={<RestaurantMenu />} />
+                <Route path="table/:tableId" element={<QRMenu />} />
+              </Route>
+              <Route path="/menu" element={<Navigate to="/restaurants" replace />} />
+              <Route path="/restaurant/:slug" element={<ToMenu />} />
+              <Route path="/qr/:restaurantId/:tableId" element={<ToTable />} />
+              <Route path="/start" element={<Navigate to="/register?as=owner" replace />} />
+              <Route path="/features" element={<Navigate to="/#how" replace />} />
+              <Route path="/pricing" element={<Navigate to="/#pricing" replace />} />
+              <Route path="*" element={<NotFound />} />
+            </Route>
+
+            {/* Sign in and account recovery */}
+            <Route path="/login" element={<Login />} />
+            <Route path="/register" element={<Register />} />
+            <Route path="/forgot-password" element={<ForgotPassword />} />
+            <Route path="/reset-password/:token" element={<ResetPassword />} />
+            <Route path="/verify-email/:token" element={<VerifyEmail />} />
+
+            {/* Protected customer routes */}
+            <Route element={<Layout role="customer" />}>
+              <Route path="/customer/dashboard" element={<CustomerDashboard />} />
+              <Route path="/customer/orders" element={<CustomerOrders />} />
+              <Route path="/customer/orders/:orderId" element={<CustomerOrderDetail />} />
+              <Route path="/customer/cart" element={<CustomerCart />} />
+              <Route path="/customer/checkout" element={<CustomerCheckout />} />
+              <Route path="/customer/profile" element={<CustomerProfile />} />
+            </Route>
+
+            {/* Protected owner routes */}
+            <Route element={<Layout role="owner" />}>
+              <Route path="/owner/dashboard" element={<OwnerDashboard />} />
+              <Route path="/owner/restaurant" element={<OwnerRestaurant />} />
+              <Route path="/owner/menu" element={<OwnerMenu />} />
+              <Route path="/owner/orders" element={<OwnerOrders />} />
+              <Route path="/owner/analytics" element={<OwnerAnalytics />} />
+              <Route path="/owner/staff" element={<OwnerStaff />} />
+              <Route path="/owner/qr" element={<OwnerQR />} />
+              <Route path="/owner/ai-studio" element={<OwnerAIStudio />} />
+              <Route path="/owner/settings" element={<OwnerSettings />} />
+              <Route path="/owner/new" element={<OwnerNewShop />} />
+              <Route path="/owner/billing" element={<OwnerBilling />} />
+              <Route path="/owner/payments" element={<OwnerPayments />} />
+            </Route>
+
+            {/* Admin routes */}
+            <Route element={<Layout role="admin" />}>
+              <Route path="/admin" element={<AdminDashboard />} />
+            </Route>
+          </Routes>
+        </Suspense>
+      </ErrorBoundary>
+      <ErrorBoundary key={'chat-' + identity}>
+        <Assistant />
+      </ErrorBoundary>
+    </>
+  )
 }
 
-export default App;
+export default App

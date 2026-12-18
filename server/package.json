@@ -1,0 +1,40 @@
+{
+  "name": "restro-server",
+  "version": "3.0.0",
+  "private": true,
+  "description": "Restro API: Express + MongoDB backend for the restaurant ordering app",
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node --env-file-if-exists=.env src/index.js",
+    "dev": "node --watch --env-file-if-exists=.env src/index.js",
+    "setup": "node --env-file-if-exists=.env src/setup.js",
+    "setup:sample": "node --env-file-if-exists=.env src/setup.js --sample-menu",
+    "test": "node --test tests/*.test.js",
+    "test:unit": "node --test tests/unit.test.js tests/knowledge.test.js tests/platform.test.js"
+  },
+  "dependencies": {
+    "@ai-sdk/openai": "^3.0.149",
+    "ai": "^6.0.347",
+    "cookie-parser": "^1.4.7",
+    "cors": "^2.8.5",
+    "express": "^5.3.0",
+    "express-rate-limit": "^8.7.6",
+    "helmet": "^8.3.1",
+    "js-tiktoken": "^1.0.21",
+    "mongodb": "^6.22.0",
+    "multer": "^2.5.0",
+    "nodemailer": "^8.0.11",
+    "pdfjs-dist": "^5.7.284",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "mingo": "^7.2.8",
+    "mongodb-memory-server-core": "^10.4.3",
+    "pdf-lib": "^1.17.1",
+    "supertest": "^7.3.2"
+  },
+  "engines": {
+    "node": ">=22.16.0"
+  }
+}

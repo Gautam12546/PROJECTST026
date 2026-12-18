@@ -1,20 +1,27 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
   <head>
+    <script>
+      try {
+        var pref = localStorage.getItem('restro_theme')
+        // Dark is the signature look; light is opt-in.
+        document.documentElement.classList.toggle('dark', pref ? pref === 'dark' : true)
+      } catch (e) {
+        document.documentElement.classList.add('dark')
+      }
+    </script>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Restro</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
-      rel="stylesheet"
-    />
+    <meta name="description" content="Fresh, fragrant food cooked to order. Browse the menu and order from your table or for takeaway." />
+    <meta name="theme-color" content="#0E0B09" />
+    <meta property="og:title" content="Spice Route | Order from your table" />
+    <meta property="og:description" content="Fresh, fragrant food cooked to order. Browse the menu and order from your table or for takeaway." />
+    <meta property="og:type" content="website" />
+    <title>Restaurant</title>
   </head>
-  <body class="bg-[#101010] text-zinc-100 antialiased overflow-x-hidden">
+  <body>
     <div id="root"></div>
-    <div class="modal-container"></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>
