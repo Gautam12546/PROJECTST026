@@ -42,7 +42,7 @@ test('Fresh setup is repeatable and the seeded admin can sign in without a provi
     const snapshot = await admin.get('/api/me/overview').expect(200)
     assert.equal(snapshot.body.accounts.length, 2)
     assert.equal(snapshot.body.restaurants[0].slug, 'spice-route')
-    await admin.post('/api/ai/chat').set('Origin', cfg.APP_ORIGIN).send({ message: 'Hello' }).expect(503)
+    await admin.post('/api/ai/chat').set('Origin', cfg.APP_ORIGIN).send({ message: 'Hello' }).expect(200) // built-in assistant, no key needed
   } finally {
     await client.close()
     await server.stop()

@@ -43,7 +43,7 @@ export default function Starters({ page, onAsk, demo }) {
       <h2 className="text-heading-lg font-display mt-4">How can I help?</h2>
       <p className="text-sm text-restro-text-secondary mt-1 mb-5">
         {demo
-          ? 'Demo mode uses menu matching. Sign in to a live server for AI tools.'
+          ? 'Demo mode matches your words against the menu. A live server also checks your orders and documents.'
           : 'Ask about the menu, restaurant policies, or your orders.'}
       </p>
       {items.map((item, i) => {

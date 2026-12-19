@@ -78,14 +78,15 @@ export async function ingest(db, file, body, embed, actor, scope = 'platform') {
   try {
     for (let i = 0; i < rows.length; i += 32) {
       const batch = rows.slice(i, i + 32)
-      const vectors = await embed(batch.map((row) => row.text))
+      // Without an embedding service the built-in assistant searches the text by keywords instead.
+      const vectors = embed ? await embed(batch.map((row) => row.text)) : null
       if (
-        vectors.length !== batch.length ||
-        vectors.some((v) => v.length !== 1536 || !v.every(Number.isFinite))
+        vectors &&
+        (vectors.length !== batch.length || vectors.some((v) => v.length !== 1536 || !v.every(Number.isFinite)))
       )
         fail(502, 'Embedding service returned a mismatched vector.')
       await chunks.insertMany(
-        batch.map((row, j) => ({ ...row, ...meta, docId, embedding: vectors[j], active: false })),
+        batch.map((row, j) => ({ ...row, ...meta, docId, ...(vectors ? { embedding: vectors[j] } : {}), active: false })),
       )
     }
     await chunks.updateMany({ docId }, { $set: { active: true } })

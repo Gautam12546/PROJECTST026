@@ -11,7 +11,7 @@ try {
   const server = createApp(db, cfg).listen(cfg.PORT, () => {
     console.log(`Restro API listening on http://localhost:${cfg.PORT}  (accepting browsers from ${cfg.APP_ORIGINS.join(', ')})`)
     console.log(`Plan: Rs ${cfg.PLAN_PRICE_INR} per ${cfg.PLAN_PERIOD_DAYS} days per restaurant. Payments: ${cfg.PAYMENT_MODE}${cfg.PAYMENT_MODE === 'mock' ? ' (test mode, nobody is charged)' : ''}.`)
-    if (!cfg.OPENAI_API_KEY) console.log('Note: OPENAI_API_KEY is not set, so the AI assistant is disabled. Everything else works.')
+    console.log(`Assistant: ${cfg.ASSISTANT_MODE === 'openai' ? 'OpenAI' : 'built-in (no API key needed)'}`)
   })
   server.on('error', (e) => {
     console.error(e.code === 'EADDRINUSE' ? `Port ${cfg.PORT} is already in use. Change PORT in server/.env.` : e.message)

@@ -6,7 +6,8 @@ import { restrict, fail, clean } from '../config.js'
 import { isManager, planStatus } from '../tenant.js'
 import { upload, ingest } from '../knowledge/ingest.js'
 import { confirmTicket } from './tools.js'
-import { runAgent, providers } from './agent.js'
+import { runAgent, providers, usesModel } from './agent.js'
+import { runLocal } from './local.js'
 
 const chat = z
   .object({
@@ -25,7 +26,7 @@ const publicTurn = ({ _id, message, answer, sources, action, createdAt }) => ({
   createdAt,
 })
 /** A short, safe reason for the person, without leaking provider internals or keys. */
-function explain(e, cfg) {
+export function explain(e, cfg) {
   const status = e?.statusCode
   const text = String(e?.message || '')
   if (status === 401 || /incorrect api key|invalid api key/i.test(text)) return 'The OpenAI key was rejected. Check OPENAI_API_KEY in server/.env and restart the API.'
@@ -38,7 +39,8 @@ export function aiRoutes(db, cfg, adapters) {
   const r = Router(),
     turns = db.collection('turns'),
     services = providers(cfg, adapters)
-  const limit = (n) => rateLimit({ windowMs: 60000, limit: n, keyGenerator: (req) => req.user._id })
+  // The built-in assistant costs nothing per question, so it allows more than the paid OpenAI one.
+  const limit = (n) => rateLimit({ windowMs: 60000, limit: usesModel(cfg, adapters) ? n : n * 4, keyGenerator: (req) => req.user._id })
   const staffRole = restrict('owner', 'admin')
   const shops = db.collection('restaurants')
   const find = async (slug) => (slug ? shops.findOne({ slug: String(slug).toLowerCase() }) : null)
@@ -111,8 +113,6 @@ export function aiRoutes(db, cfg, adapters) {
     // A shop that is not public yet may only be questioned by its owner.
     if (slug && (!shop || (!isManager(req.user, shop) && ['unpaid', 'suspended'].includes(planStatus(shop)))))
       fail(404, 'Restaurant not found.')
-    if (!cfg.OPENAI_API_KEY && !adapters.model)
-      fail(503, 'The assistant needs OPENAI_API_KEY on the server.')
     const history = await turns
       .find({ ...scope(req), conversationId }, { projection: { message: 1, answer: 1 } })
       .sort({ createdAt: -1 })
@@ -133,18 +133,9 @@ export function aiRoutes(db, cfg, adapters) {
     const heartbeat = setInterval(() => res.write(': ping\n\n'), 12000)
     try {
       send('session', { conversationId })
-      const response = await runAgent({
-        db,
-        cfg,
-        user: req.user,
-        ...services,
-        message,
-        page,
-        shop,
-        history: history.reverse(),
-        send,
-        signal,
-      })
+      const ctx = { db, cfg, user: req.user, message, page, shop, history: history.reverse(), send, signal }
+      // Built-in assistant by default (no API key); the OpenAI agent only when asked for.
+      const response = usesModel(cfg, adapters) ? await runAgent({ ...ctx, ...services }) : await runLocal(ctx)
       signal.throwIfAborted()
       const turn = {
         ...response,

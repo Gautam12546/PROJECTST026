@@ -27,6 +27,8 @@ export function config(rawEnv = process.env) {
       APP_ORIGIN: origins,
       MONGODB_URI: z.string().min(1).default('mongodb://127.0.0.1:27017/restro_ai'),
       VECTOR_MODE: z.enum(['atlas', 'local']).default('local'),
+      // local: the built-in assistant, no API key, nothing leaves your server. openai: uses OpenAI (needs OPENAI_API_KEY).
+      ASSISTANT_MODE: z.enum(['local', 'openai']).default('local'),
       OPENAI_API_KEY: z.string().optional(),
       OPENAI_MODEL: z.string().min(1).default('gpt-4.1-mini'),
       SMTP_URL: z.string().optional(),
@@ -59,6 +61,7 @@ export function config(rawEnv = process.env) {
     throw Error('Set HTTPS APP_ORIGIN value(s) in production.')
   // Development gets a fixed key so it works out of the box; production must set its own.
   if (!c.SECRETS_KEY && c.NODE_ENV !== 'production') c.SECRETS_KEY = 'restro-development-only-secrets-key'
+  if (c.ASSISTANT_MODE === 'openai' && !c.OPENAI_API_KEY) throw Error('ASSISTANT_MODE=openai needs OPENAI_API_KEY. Remove it to use the built-in assistant.')
   const hasKeys = Boolean(c.RAZORPAY_KEY_ID && c.RAZORPAY_KEY_SECRET)
   // razorpay when keys exist; otherwise a clearly labelled test mode outside production.
   c.PAYMENT_MODE ??= hasKeys ? 'razorpay' : c.NODE_ENV === 'production' ? 'off' : 'mock'

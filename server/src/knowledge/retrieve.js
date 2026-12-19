@@ -83,8 +83,9 @@ export async function retrieve(db, mode, embed, user, params, scope = {}) {
     let count = 0
     for await (const doc of chunks.find(filter, { projection: { ...fields, embedding: 1 } })) {
       if (++count > 3000) fail(503, 'Local search limit reached. Enable the Atlas index.')
-      const { embedding, ...row } = doc,
-        score = cosine(embedding, v)
+      const { embedding, ...row } = doc
+      if (!embedding) continue
+      const score = cosine(embedding, v)
       if (score >= 0.3) {
         vector.push({ ...row, score })
         vector.sort((a, b) => b.score - a.score)

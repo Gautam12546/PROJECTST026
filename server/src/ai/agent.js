@@ -3,7 +3,10 @@ import { createOpenAI } from '@ai-sdk/openai'
 import { createTools } from './tools.js'
 import { fail } from '../config.js'
 
+/** True when the OpenAI-backed agent is in use; otherwise the built-in assistant answers. */
+export const usesModel = (cfg, adapters = {}) => Boolean(adapters.model) || cfg.ASSISTANT_MODE === 'openai'
 export function providers(cfg, adapters = {}) {
+  if (!usesModel(cfg, adapters)) return { model: null, embed: adapters.embed || null }
   const provider = createOpenAI({ apiKey: cfg.OPENAI_API_KEY })
   const embed =
     adapters.embed ||

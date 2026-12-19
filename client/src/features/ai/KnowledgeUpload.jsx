@@ -139,8 +139,8 @@ export default function KnowledgeUpload({ slug }) {
             </select>
           </label>
           <p className="text-sm text-restro-text-secondary">
-            Extracted text goes to OpenAI for indexing. Upload only material approved for this audience
-            and processing.
+            The text is stored on your own server and searched by the built-in assistant. Nothing is sent to
+            any outside service. Upload only material approved for this audience.
           </p>
           {error && (
             <p role="alert" className="text-restro-error">

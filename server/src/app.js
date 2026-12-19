@@ -47,7 +47,7 @@ export function createApp(db, cfg, adapters = {}) {
   app.get('/api/health', async (_req, res) => {
     try {
       await db.command({ ping: 1 })
-      res.json({ ok: true, db: true, ai: Boolean(cfg.OPENAI_API_KEY || adapters.model), payments: cfg.PAYMENT_MODE })
+      res.json({ ok: true, db: true, ai: true, assistant: adapters.model || cfg.ASSISTANT_MODE === 'openai' ? 'openai' : 'built-in', payments: cfg.PAYMENT_MODE })
     } catch {
       res.status(503).json({ ok: false, db: false })
     }

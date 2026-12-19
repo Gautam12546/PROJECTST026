@@ -91,6 +91,19 @@ Setup notes:
 - Start with Razorpay **test** keys.
 - Possible upgrade: Razorpay Route (linked accounts) lets the platform collect and split payments, but needs Razorpay approval and KYC for every restaurant. The current design avoids that.
 
+## The built-in assistant ("Ask Restro")
+
+It runs inside the server: **no API key, no OpenAI, no outside service, no cost per question.** It answers from the restaurant being asked about:
+
+- **Menu**: diet (vegetarian, vegan, Jain, gluten-free, spicy, non-veg), budget ("under ₹300", "between 100 and 200"), category, price and prep time of a dish, cheapest or priciest, comparisons as a table, recommendations, most ordered dishes.
+- **Restaurant details**: hours, address, phone, cuisine, how to pay, how to cancel.
+- **Guest orders**: status of their own orders only.
+- **Owners**: the live kitchen queue, today's orders and sales, best sellers, and how-to help (QR codes, adding dishes, Razorpay, plan renewal).
+- **Documents** the owner uploads in AI studio (policies, FAQs, house rules, staff guidelines): found by keyword, answered with the source. "Owners only" documents are never shown to guests, and a restaurant never sees another restaurant's documents.
+- **Pages and tickets**: "open the kitchen board" gives a link; a support ticket is only drafted and is sent after the person confirms.
+
+It is rule-based, not a language model: it handles clear questions well and says "I couldn't find that" instead of guessing. Dietary tags are a guide, and it always tells guests with allergies to confirm with the staff. To use OpenAI instead, set `ASSISTANT_MODE=openai` and `OPENAI_API_KEY`.
+
 ## Configuration
 
 | File | Variable | Meaning |
@@ -102,7 +115,8 @@ Setup notes:
 | | `SECRETS_KEY` | Encrypts restaurants' saved Razorpay keys. Required in production; never change it. |
 | | `COOKIE_SAMESITE` | `lax` when client and API share a site; `none` when they are on different sites (needs HTTPS). |
 | | `TRUST_PROXY_HOPS` | Set to `1` behind one reverse proxy (Render, Railway, Nginx). |
-| | `OPENAI_API_KEY` | Optional. Enables the AI assistant. |
+| | `ASSISTANT_MODE` | `local` (default): the built-in assistant, no API key, nothing leaves your server. `openai`: OpenAI writes the answers (needs `OPENAI_API_KEY`). |
+| | `OPENAI_API_KEY` | Only used with `ASSISTANT_MODE=openai`. Ignored otherwise. |
 | `client/.env` | `VITE_API_URL` | Full API URL including `/api`. |
 | | `VITE_PUBLIC_URL` | Public address of the site. Printed on the table QR codes, so set it before printing. |
 
