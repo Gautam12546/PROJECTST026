@@ -1,4 +1,5 @@
 import { Router } from 'express'
+import { rateLimit, ipKeyGenerator } from 'express-rate-limit'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { id, clean, fail, restrict } from './config.js'
@@ -51,6 +52,9 @@ const info = z.object({
   phone: z.string().trim().max(30).default(''),
   email: z.union([z.literal(''), z.string().trim().email().max(254)]).default(''),
   categories: categories.optional(),
+  wifiName: z.string().trim().max(64).optional(),
+  wifiPassword: z.string().trim().max(64).optional(),
+  clearWifiPassword: z.boolean().optional(),
 })
 const created = info
   .extend({
@@ -83,21 +87,43 @@ const publicName = (name = '') => {
 }
 const MAX_SHOPS_PER_OWNER = 5
 const MAX_DISHES = 300
+const SERVICE_COOLDOWN_MS = 60000
+const SERVICE_TTL_MS = 24 * 3600000
+const shapeService = ({ id: reqId, tableId, type, status, createdAt, cooldownUntil }) => ({
+  id: reqId,
+  tableId,
+  type,
+  status,
+  createdAt,
+  cooldownUntil,
+})
 
 export function restaurant(db, cfg, adapters = {}) {
   const r = Router()
   const shops = db.collection('restaurants'),
     menu = db.collection('menu'),
     orders = db.collection('orders'),
-    staff = db.collection('staff')
+    staff = db.collection('staff'),
+    serviceRequests = db.collection('service_requests'),
+    serviceCooldowns = db.collection('service_cooldowns')
   const noId = { projection: { _id: 0 } }
   const load = shopLoader(db)
   const owns = restrict('owner', 'admin')
+  const shopKey = (req) => `${ipKeyGenerator(req.ip)}:${String(req.params.slug || '').toLowerCase()}`
+  const publicLimit = (limit, byShop = true) =>
+    rateLimit({
+      windowMs: 60000,
+      limit,
+      standardHeaders: true,
+      legacyHeaders: false,
+      ...(byShop ? { keyGenerator: shopKey } : {}),
+    })
+  const pruneService = () => serviceRequests.deleteMany({ createdAt: { $lt: Date.now() - SERVICE_TTL_MS } })
 
   // ---- Platform level ----------------------------------------------------------------------
 
   // Public directory: only restaurants with a live plan are listed.
-  r.get('/restaurants', async (req, res) => {
+  r.get('/restaurants', publicLimit(60, false), async (req, res) => {
     const q = String(req.query.q || '').trim().slice(0, 60).toLowerCase()
     const rows = await shops.find({}).sort({ createdAt: -1 }).limit(400).toArray()
     const list = rows
@@ -176,26 +202,35 @@ export function restaurant(db, cfg, adapters = {}) {
   const one = Router({ mergeParams: true })
   one.use(load)
 
-  one.get('/state', async (req, res) => {
+  one.get('/state', publicLimit(180), async (req, res) => {
     const { shop, user } = req
     const manager = isManager(user, shop)
-    const [items, records, team] = await Promise.all([
+    if (manager) await pruneService()
+    const [items, records, team, requests] = await Promise.all([
       menu.find({ restaurantId: shop._id }, noId).limit(MAX_DISHES).toArray(),
       manager ? orders.find({ restaurantId: shop._id, status: { $ne: 'pending_payment' } }, noId).sort({ createdAt: -1 }).limit(500).toArray() : [],
       manager ? staff.find({ restaurantId: shop._id }, noId).toArray() : [],
+      manager
+        ? serviceRequests
+            .find({ restaurantId: shop._id, status: 'open' }, { projection: { _id: 0, openKey: 0 } })
+            .sort({ createdAt: 1 })
+            .limit(100)
+            .toArray()
+        : [],
     ])
     res.json({
       restaurant: shapeShop(shop, manager),
       menu: items,
       orders: records,
       staff: team,
+      serviceRequests: requests,
       tables: shop.tables || [],
       categories: shop.categories || DEFAULT_CATEGORIES,
     })
   })
 
   // Public: real guest reviews only. Nothing is invented when there are none.
-  one.get('/reviews', async (req, res) => {
+  one.get('/reviews', publicLimit(120), async (req, res) => {
     const restaurantId = req.shop._id
     const [list, stats] = await Promise.all([
       orders
@@ -218,6 +253,86 @@ export function restaurant(db, cfg, adapters = {}) {
       average: stats[0] ? Math.round(stats[0].average * 10) / 10 : null,
       reviews: list.map(({ customerName, ...rest }) => ({ ...rest, name: publicName(customerName) })),
     })
+  })
+
+  // Public: WiFi credentials only for guests at a valid table of an active restaurant.
+  one.get('/wifi', publicLimit(30), async (req, res) => {
+    if (planStatus(req.shop) !== 'active') fail(403, 'This restaurant is not taking orders right now.')
+    const tableId = z.coerce.number().int().min(1).max(999).parse(req.query.tableId)
+    if (!(req.shop.tables || []).some((t) => t.id === tableId)) fail(400, 'Choose a valid table.')
+    res.json({ wifiName: req.shop.wifiName || '', wifiPassword: req.shop.wifiPassword || '' })
+  })
+
+  // Public: one-tap table service request ("Call waiter" or "Request bill") with atomic cooldown and one open slot per table + type.
+  one.post('/table-service', publicLimit(30), async (req, res) => {
+    const { shop } = req
+    if (planStatus(shop) !== 'active') fail(403, 'This restaurant is not taking orders right now.')
+    const input = z.object({ tableId: z.number().int().min(1).max(999), type: z.enum(['waiter', 'bill']) }).strict().parse(req.body)
+    if (!(shop.tables || []).some((t) => t.id === input.tableId)) fail(400, 'Choose a valid table.')
+    await pruneService()
+
+    const openKey = `${shop._id}:${input.tableId}:${input.type}`
+    const existing = await serviceRequests.findOne({ openKey })
+    if (existing) return res.status(200).json({ ...shapeService(existing), repeated: true })
+
+    const now = Date.now()
+    const cooldownUntil = now + SERVICE_COOLDOWN_MS
+    try {
+      await serviceCooldowns.updateOne(
+        { _id: openKey, until: { $lte: now } },
+        { $set: { until: cooldownUntil, expiresAt: new Date(now + SERVICE_TTL_MS) } },
+        { upsert: true },
+      )
+    } catch (e) {
+      if (e.code !== 11000) throw e
+      const concurrent = await serviceRequests.findOne({ openKey })
+      if (concurrent) return res.status(200).json({ ...shapeService(concurrent), repeated: true })
+      const cd = await serviceCooldowns.findOne({ _id: openKey })
+      const until = cd?.until || cooldownUntil
+      const retryAfterSeconds = Math.max(1, Math.ceil((until - now) / 1000))
+      return res.status(429).json({
+        message: `Please wait ${retryAfterSeconds}s before requesting again.`,
+        retryAfterSeconds,
+        cooldownUntil: until,
+      })
+    }
+
+    const doc = {
+      id: randomUUID(),
+      openKey,
+      restaurantId: shop._id,
+      restaurantSlug: shop.slug,
+      tableId: input.tableId,
+      type: input.type,
+      status: 'open',
+      userId: req.user?._id || null,
+      createdAt: now,
+      cooldownUntil,
+      expiresAt: new Date(now + SERVICE_TTL_MS),
+    }
+    try {
+      await serviceRequests.insertOne(doc)
+    } catch (e) {
+      if (e.code !== 11000) throw e
+      const concurrent = await serviceRequests.findOne({ openKey })
+      if (concurrent) return res.status(200).json({ ...shapeService(concurrent), repeated: true })
+      throw e
+    }
+    adapters.hub?.emitService(doc, 'created')
+    res.status(201).json({ ...shapeService(doc), repeated: false })
+  })
+
+  one.patch('/table-service/:id', manage, async (req, res) => {
+    z.object({ status: z.literal('done') }).strict().parse(req.body)
+    const hit = await serviceRequests.findOneAndUpdate(
+      { id: id.parse(req.params.id), restaurantId: req.shop._id, status: 'open' },
+      { $set: { status: 'done', resolvedAt: Date.now(), resolvedBy: req.user._id }, $unset: { openKey: '' } },
+      { returnDocument: 'after' },
+    )
+    const updated = hit?.value ?? hit
+    if (!updated) fail(404, 'Service request not found.')
+    adapters.hub?.emitService(updated, 'resolved')
+    res.sendStatus(204)
   })
 
   one.post('/orders', restrict(), async (req, res) => {
@@ -254,9 +369,14 @@ export function restaurant(db, cfg, adapters = {}) {
       total: lines.reduce((n, l) => n + l.qty * l.price, 0),
     }
     await orders.insertOne(order)
-    if (input.payment !== 'online') return res.status(201).json({ id: order.id })
+    if (input.payment !== 'online') {
+      adapters.hub?.emitOrder(order, 'created')
+      return res.status(201).json({ id: order.id })
+    }
     try {
-      res.status(201).json({ id: order.id, payment: await startCheckout(db, cfg, adapters, shop, order) })
+      const payment = await startCheckout(db, cfg, adapters, shop, order)
+      adapters.hub?.emitOrder(order, 'created')
+      res.status(201).json({ id: order.id, payment })
     } catch (e) {
       await orders.deleteOne({ id: order.id })
       throw e
@@ -281,16 +401,25 @@ export function restaurant(db, cfg, adapters = {}) {
       if (!isManager(req.user, req.shop)) fail(403, 'Kitchen access required.')
       match.status = { preparing: 'placed', ready: 'preparing', served: 'ready' }[change.status]
     }
-    const result = await orders.updateOne(match, { $set: change })
-    if (!result.matchedCount) fail(409, 'Order unavailable or already updated.')
+    const result = await orders.findOneAndUpdate(match, { $set: change }, { returnDocument: 'after' })
+    const updated = result?.value ?? result
+    if (!updated) fail(409, 'Order unavailable or already updated.')
+    adapters.hub?.emitOrder(updated, 'updated')
     res.sendStatus(204)
   })
 
   // ---- Owner tools for this restaurant -----------------------------------------------------
 
   one.put('/', manage, async (req, res) => {
-    const { categories: next, ...rest } = info.parse(req.body)
-    await shops.updateOne({ _id: req.shop._id }, { $set: { ...rest, ...(next ? { categories: next } : {}) } })
+    const { categories: next, wifiName, wifiPassword, clearWifiPassword, ...rest } = info.parse(req.body)
+    const patch = { ...rest, ...(next ? { categories: next } : {}) }
+    if (wifiName !== undefined) {
+      patch.wifiName = wifiName
+      if (wifiName === '') patch.wifiPassword = ''
+    }
+    if (clearWifiPassword) patch.wifiPassword = ''
+    else if (wifiPassword !== undefined && wifiPassword !== '') patch.wifiPassword = wifiPassword
+    await shops.updateOne({ _id: req.shop._id }, { $set: patch })
     res.sendStatus(204)
   })
 

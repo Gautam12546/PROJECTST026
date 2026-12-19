@@ -25,7 +25,7 @@ const profile = (u) => ({
   diet: u.diet,
   verified: !!u.verified,
 })
-export function auth(db, cfg) {
+export function auth(db, cfg, hub = null) {
   const users = db.collection('users'),
     sessions = db.collection('sessions')
   const cookie = {
@@ -48,18 +48,24 @@ export function auth(db, cfg) {
         _id: digest(req.cookies.sid),
         expiresAt: { $gt: new Date() },
       })
-      if (session)
+      if (session) {
         req.user = await users.findOne(
           { _id: session.userId },
           { projection: { name: 1, email: 1, role: 1, phone: 1, diet: 1, verified: 1 } },
         )
+        if (req.user) req.session = { id: session._id, expiresAt: new Date(session.expiresAt).getTime() }
+      }
     }
     next()
   }
   async function login(req, res, user, remember = false) {
     const raw = random(),
       ttl = (remember ? 30 * 24 : 12) * 3600000
-    if (req.cookies.sid) await sessions.deleteOne({ _id: digest(req.cookies.sid) })
+    if (req.cookies.sid) {
+      const old = digest(req.cookies.sid)
+      await sessions.deleteOne({ _id: old })
+      hub?.closeSession(old)
+    }
     await sessions.insertOne({
       _id: digest(raw),
       userId: user._id,
@@ -125,7 +131,11 @@ export function auth(db, cfg) {
   })
   router.get('/me', restrict(), (req, res) => res.json(profile(req.user)))
   router.post('/logout', async (req, res) => {
-    if (req.cookies.sid) await sessions.deleteOne({ _id: digest(req.cookies.sid) })
+    if (req.cookies.sid) {
+      const old = digest(req.cookies.sid)
+      await sessions.deleteOne({ _id: old })
+      hub?.closeSession(old)
+    }
     res.clearCookie('sid', cookie).sendStatus(204)
   })
   router.put('/profile', restrict(), async (req, res) => {
@@ -164,7 +174,10 @@ export function auth(db, cfg) {
         { $set: patch, $unset: { [type]: '' } },
       )
       if (!user) fail(400, 'Link is invalid or expired.')
-      if (type === 'reset') await sessions.deleteMany({ userId: user._id })
+      if (type === 'reset') {
+        await sessions.deleteMany({ userId: user._id })
+        hub?.closeUser(user._id)
+      }
       res.sendStatus(204)
     })
   }

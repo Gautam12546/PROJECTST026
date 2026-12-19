@@ -19,7 +19,7 @@ const remember = (slug, cart) => {
   }
 }
 // Everything that belongs to one restaurant. Reset whenever the restaurant changes.
-const emptyShop = () => ({ restaurant: {}, menu: [], staff: [], tables: [], categories: [], shopOrders: [], shopLoaded: false, notFound: false })
+const emptyShop = () => ({ restaurant: {}, menu: [], staff: [], tables: [], categories: [], shopOrders: [], serviceRequests: [], shopLoaded: false, notFound: false })
 const emptyAccount = () => ({ orders: [], shops: [], restaurants: [], accounts: [], tickets: [] })
 
 let generation = 0,
@@ -49,7 +49,7 @@ export const useLive = create((set, get) => {
         ...overview,
         ...(slug
           ? shop
-            ? { ...emptyShop(), restaurant: shop.restaurant, menu: shop.menu, staff: shop.staff, tables: shop.tables, categories: shop.categories, shopOrders: shop.orders, shopLoaded: true }
+            ? { ...emptyShop(), restaurant: shop.restaurant, menu: shop.menu, staff: shop.staff, tables: shop.tables, categories: shop.categories, shopOrders: shop.orders, serviceRequests: shop.serviceRequests || [], shopLoaded: true }
             : { ...emptyShop(), notFound: true }
           : emptyShop()),
         ready: true,
@@ -81,7 +81,11 @@ export const useLive = create((set, get) => {
     identity: null,
     ready: false,
     error: '',
+    sseConnected: false,
+    serviceAlertSeq: 0,
     refresh,
+    setSseConnected: (sseConnected) => set({ sseConnected }),
+    bumpServiceAlert: () => set((s) => ({ serviceAlertSeq: s.serviceAlertSeq + 1 })),
     clear() {
       generation++
       request++
@@ -150,6 +154,24 @@ export const useLive = create((set, get) => {
     setTables: (tables) => mutate('put', '/tables', { tables }),
     addStaff: (body) => mutate('post', '/staff', body),
     removeStaff: (id) => mutate('delete', '/staff/' + id),
+    async requestService(tableId, type) {
+      const slug = get().slug
+      if (!slug) return { ok: false, message: 'Restaurant not selected.' }
+      try {
+        const res = await api.post(`/restaurants/${slug}/table-service`, { tableId, type })
+        return { ok: true, data: res.data }
+      } catch (e) {
+        const data = e.response?.data || {}
+        return {
+          ok: false,
+          status: e.response?.status,
+          retryAfterSeconds: data.retryAfterSeconds,
+          cooldownUntil: data.cooldownUntil,
+          message: data.message || e.message,
+        }
+      }
+    },
+    resolveService: (id) => mutate('patch', '/table-service/' + id, { status: 'done' }),
     // Platform
     async createShop(body) {
       const result = await mutate('post', '/restaurants', body, { scoped: false })

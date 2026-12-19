@@ -3,8 +3,11 @@ import cors from 'cors'
 import { rateLimit } from 'express-rate-limit'
 import helmet from 'helmet'
 import cookieParser from 'cookie-parser'
-import { ZodError } from 'zod'
+import { ZodError, z } from 'zod'
 import { auth } from './auth.js'
+import { fail, restrict } from './config.js'
+import { createHub } from './realtime.js'
+import { isManager, planStatus } from './tenant.js'
 import { restaurant } from './restaurant.js'
 import { billing } from './billing.js'
 import { paymentsRouter } from './payments.js'
@@ -14,7 +17,9 @@ const SAFE = new Set(['GET', 'HEAD', 'OPTIONS'])
 
 export function createApp(db, cfg, adapters = {}) {
   const app = express(),
-    sessions = auth(db, cfg)
+    hub = adapters.hub || createHub(),
+    sessions = auth(db, cfg, hub)
+  app.locals.hub = hub
   const allowed = new Set(cfg.APP_ORIGINS)
   app.disable('x-powered-by')
   if (cfg.TRUST_PROXY_HOPS) app.set('trust proxy', cfg.TRUST_PROXY_HOPS)
@@ -39,7 +44,14 @@ export function createApp(db, cfg, adapters = {}) {
       }
       next()
     },
-    rateLimit({ windowMs: 60000, limit: 240, standardHeaders: true, legacyHeaders: false }),
+    rateLimit({
+      windowMs: 60000,
+      limit: 240,
+      standardHeaders: true,
+      legacyHeaders: false,
+      // /state, /events, and public endpoints apply their own tailored limits for shared restaurant WiFi.
+      skip: (req) => req.path === '/events' || /^\/restaurants\/[^/]+\/state$/.test(req.path),
+    }),
     express.json({ limit: '48kb', verify: (req, _res, buf) => { req.rawBody = buf } }),
     sessions.identify,
   )
@@ -52,9 +64,39 @@ export function createApp(db, cfg, adapters = {}) {
       res.status(503).json({ ok: false, db: false })
     }
   })
+  app.get('/api/events', restrict(), async (req, res) => {
+    const { slug } = z
+      .object({
+        slug: z
+          .string()
+          .trim()
+          .toLowerCase()
+          .min(1)
+          .max(60)
+          .regex(/^[a-z0-9-]+$/)
+          .optional(),
+      })
+      .strict()
+      .parse(req.query)
+    let shop = null
+    if (slug) {
+      shop = await db.collection('restaurants').findOne({ slug })
+      if (!shop || (!isManager(req.user, shop) && ['unpaid', 'suspended'].includes(planStatus(shop))))
+        fail(404, 'Restaurant not found.')
+      if (!isManager(req.user, shop)) fail(403, 'Only the owner of this restaurant can subscribe to restaurant events.')
+    }
+    const client = hub.subscribe(req, res, {
+      userId: req.user._id,
+      sessionHash: req.session?.id || null,
+      sessionExpiresAt: req.session?.expiresAt || null,
+      shopId: shop?._id || null,
+    })
+    if (!client) return res.status(429).json({ message: 'Too many live connections open.' })
+  })
+  const scopedAdapters = { ...adapters, hub }
   app.use('/api/auth', sessions.router)
-  app.use('/api/ai', aiRoutes(db, cfg, adapters))
-  app.use('/api', restaurant(db, cfg, adapters), billing(db, cfg, adapters), paymentsRouter(db, cfg, adapters))
+  app.use('/api/ai', aiRoutes(db, cfg, scopedAdapters))
+  app.use('/api', restaurant(db, cfg, scopedAdapters), billing(db, cfg, scopedAdapters), paymentsRouter(db, cfg, scopedAdapters))
   app.use((_req, res) => res.status(404).json({ message: 'Endpoint not found.' }))
   app.use((err, req, res, _next) => {
     if (res.headersSent) return res.end()
