@@ -63,6 +63,8 @@ export function shapeShop(shop, manage = false, now = Date.now()) {
   if (manage)
     Object.assign(out, {
       id: shop._id,
+      timezone: shop.timezone || 'Asia/Kolkata',
+      lowStockThreshold: shop.lowStockThreshold ?? 5,
       wifiName: shop.wifiName || '',
       hasWifiPassword: Boolean(shop.wifiPassword),
       plan: { status, paidUntil: shop.plan?.paidUntil || null, sample: Boolean(shop.sample) },

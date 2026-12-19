@@ -11,7 +11,7 @@
     "setup": "node --env-file-if-exists=.env src/setup.js",
     "setup:sample": "node --env-file-if-exists=.env src/setup.js --sample-menu",
     "test": "node --test tests/*.test.js",
-    "test:unit": "node --test tests/unit.test.js tests/knowledge.test.js tests/platform.test.js tests/assistant.test.js tests/realtime.test.js",
+    "test:unit": "node --test tests/unit.test.js tests/knowledge.test.js tests/platform.test.js tests/assistant.test.js tests/realtime.test.js tests/dashboard.test.js",
     "check:ai": "node --env-file-if-exists=.env scripts/check-ai.js"
   },
   "dependencies": {

@@ -23,7 +23,7 @@ export default function Cart() {
               <p className="font-display font-semibold">{l.name}</p>
               <p className="text-sm text-restro-text-secondary">{l.available ? `${inr(l.price)} each` : 'Sold out. It will not be ordered.'}</p>
             </div>
-            <Stepper id={l.id} name={l.name} qty={l.qty} />
+            <Stepper id={l.id} name={l.name} qty={l.qty} stock={l.stock} />
             <span className="font-mono w-20 text-right">{inr(l.price * l.qty)}</span>
           </li>
         ))}

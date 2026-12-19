@@ -9,9 +9,10 @@ import { inr, longDate } from '@utils/format'
 
 const FILTERS = ['vegetarian', 'vegan', 'jain', 'gluten-free', 'spicy']
 
-export function Stepper({ id, qty, name, wide = false }) {
+export function Stepper({ id, qty, name, stock, wide = false }) {
   const addToCart = useRestaurant((s) => s.addToCart)
   const open = useRestaurant((s) => s.restaurant.acceptingOrders)
+  const atLimit = typeof stock === 'number' && qty >= stock
   if (!qty)
     return (
       <button
@@ -32,7 +33,7 @@ export function Stepper({ id, qty, name, wide = false }) {
         <Minus className="w-4 h-4" />
       </button>
       <span className="font-mono w-5 text-center font-semibold" aria-live="polite">{qty}</span>
-      <button onClick={() => addToCart(id, 1)} aria-label={`Add one ${name}`} className="p-1 text-restro-gold">
+      <button disabled={atLimit} onClick={() => addToCart(id, 1)} aria-label={`Add one ${name}`} className="p-1 text-restro-gold disabled:opacity-40">
         <Plus className="w-4 h-4" />
       </button>
     </div>
@@ -52,10 +53,13 @@ export function DishCard({ m, qty }) {
       <p className="font-mono text-lg font-semibold text-restro-gold mt-3">{inr(m.price)}</p>
       <p className="text-xs text-restro-text-muted flex items-center gap-1 mt-0.5">
         <Clock3 size={12} aria-hidden="true" /> about {m.prep} min
+        {m.available && typeof m.stock === 'number' && m.stock > 0 && m.stock <= 5 && (
+          <span className="text-restro-gold ml-1">· {m.stock} left</span>
+        )}
       </p>
       <div className="mt-4 w-full">
         {m.available ? (
-          <Stepper id={m.id} name={m.name} qty={qty} wide />
+          <Stepper id={m.id} name={m.name} qty={qty} stock={m.stock} wide />
         ) : (
           <span className="block text-sm text-restro-text-muted py-2">Sold out today</span>
         )}

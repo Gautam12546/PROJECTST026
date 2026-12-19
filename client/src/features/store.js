@@ -22,6 +22,8 @@ function view(all, slug) {
     ...base,
     restaurant: {
       ...rest,
+      timezone: shop.timezone || 'Asia/Kolkata',
+      lowStockThreshold: shop.lowStockThreshold ?? 5,
       hasWifi: Boolean(shop.wifiName),
       hasWifiPassword: Boolean(wifiPassword),
       onlinePayments: Boolean(payments),
@@ -87,6 +89,13 @@ export const useRestaurant = !DEMO_MODE
                 return m && m.available ? [{ id, name: m.name, price: m.price, qty }] : []
               })
               if (!items.length) return null
+              for (const line of items) {
+                const dish = menu.find((m) => m.id === line.id)
+                if (typeof dish?.stock === 'number' && dish.stock < line.qty) return null
+              }
+              const stockReserved = items
+                .filter((line) => typeof menu.find((m) => m.id === line.id)?.stock === 'number')
+                .map((line) => ({ id: line.id, qty: line.qty }))
               const order = {
                 id: `ord-${Date.now().toString(36)}`,
                 restaurantSlug: restaurant.slug,
@@ -98,12 +107,22 @@ export const useRestaurant = !DEMO_MODE
                 customerId,
                 customerName,
                 items,
+                stockReserved,
                 total: items.reduce((sum, i) => sum + i.price * i.qty, 0),
                 status: payment === 'online' ? 'pending_payment' : 'placed',
                 ...(payment === 'online' ? { paymentStatus: 'unpaid' } : {}),
                 createdAt: Date.now(),
               }
-              edit((all) => ({ ...all, orders: [order, ...all.orders] }))
+              edit((all) => ({
+                ...all,
+                menu: all.menu.map((m) => {
+                  const res = stockReserved.find((r) => r.id === m.id)
+                  if (!res) return m
+                  const nextStock = Math.max(0, m.stock - res.qty)
+                  return { ...m, stock: nextStock, available: nextStock <= 0 ? false : m.available }
+                }),
+                orders: [order, ...all.orders],
+              }))
               set({ cart: freshCart(restaurant.slug) })
               return order
             },
@@ -124,19 +143,46 @@ export const useRestaurant = !DEMO_MODE
               })
               return true
             },
-            setStatus: (id, status) => edit((all) => ({ ...all, orders: all.orders.map((o) => (o.id === id ? { ...o, status } : o)) })),
+            setStatus: (id, status) =>
+              edit((all) => {
+                const target = all.orders.find((o) => o.id === id)
+                const restoring = status === 'cancelled' && target && target.status !== 'cancelled' ? target.stockReserved || [] : []
+                return {
+                  ...all,
+                  menu: restoring.length
+                    ? all.menu.map((m) => {
+                        const r = restoring.find((x) => x.id === m.id)
+                        if (!r || typeof m.stock !== 'number') return m
+                        const nextStock = m.stock + r.qty
+                        return { ...m, stock: nextStock, available: m.stock === 0 ? true : m.available }
+                      })
+                    : all.menu,
+                  orders: all.orders.map((o) => (o.id === id ? { ...o, status } : o)),
+                }
+              }),
             rateOrder: (id, rating, review = '') =>
               edit((all) => ({
                 ...all,
                 orders: all.orders.map((o) => (o.id === id ? { ...o, rating, ...(review ? { review } : {}) } : o)),
               })),
 
-            updateItem: (id, patch) => edit((all) => ({ ...all, menu: all.menu.map((m) => (m.id === id ? { ...m, ...patch } : m)) })),
-            addItem: (item) =>
+            updateItem: (id, patch) =>
               edit((all) => ({
                 ...all,
-                menu: [...all.menu, { ...item, id: `m-${Date.now().toString(36)}`, restaurantSlug: get().slug, available: true }],
+                menu: all.menu.map((m) => {
+                  if (m.id !== id) return m
+                  const next = { ...m, ...patch }
+                  if (next.stock === 0) next.available = false
+                  if (next.stock === null) delete next.stock
+                  return next
+                }),
               })),
+            addItem: (item) =>
+              edit((all) => {
+                const doc = { ...item, id: `m-${Date.now().toString(36)}`, restaurantSlug: get().slug, available: item.stock === 0 ? false : true }
+                if (doc.stock === null || doc.stock === undefined) delete doc.stock
+                return { ...all, menu: [...all.menu, doc] }
+              }),
             removeItem: (id) => edit((all) => ({ ...all, menu: all.menu.filter((m) => m.id !== id) })),
 
             updateRestaurant: (patch) => {
@@ -185,6 +231,87 @@ export const useRestaurant = !DEMO_MODE
                 serviceRequests: (all.serviceRequests || []).map((r) => (r.id === id ? { ...r, status: 'done' } : r)),
               }))
               return true
+            },
+            fetchDashboard: async (days = 7) => {
+              const { restaurant, menu, tables, shopOrders } = get()
+              const tz = restaurant.timezone || 'Asia/Kolkata'
+              const threshold = restaurant.lowStockThreshold ?? 5
+              const fmt = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' })
+              const dayNames = new Intl.DateTimeFormat('en-US', { timeZone: tz, weekday: 'short' })
+              const todayStr = fmt.format(new Date())
+              const [y, m, d] = todayStr.split('-').map(Number)
+              const buckets = Array.from({ length: days }, (_, idx) => {
+                const dt = new Date(Date.UTC(y, m - 1, d - (days - 1 - idx), 12))
+                return { date: dt.toISOString().slice(0, 10), label: dayNames.format(dt), orders: 0, revenue: 0 }
+              })
+              const byDate = new Map(buckets.map((b) => [b.date, b]))
+              const qualifying = shopOrders.filter(
+                (o) =>
+                  o.status !== 'cancelled' &&
+                  o.status !== 'pending_payment' &&
+                  !(o.payment === 'online' && o.paymentStatus !== 'paid') &&
+                  (o.paymentStatus === 'paid' || o.status === 'served'),
+              )
+              const dishMap = new Map()
+              let totalOrders = 0,
+                totalRevenue = 0
+              for (const o of qualifying) {
+                const dateKey = fmt.format(new Date(o.createdAt))
+                const bucket = byDate.get(dateKey)
+                if (!bucket) continue
+                bucket.orders += 1
+                bucket.revenue += o.total || 0
+                totalOrders += 1
+                totalRevenue += o.total || 0
+                for (const it of o.items || []) {
+                  const prev = dishMap.get(it.name) || { name: it.name, sold: 0, revenue: 0 }
+                  prev.sold += it.qty || 1
+                  prev.revenue += (it.qty || 1) * (it.price || 0)
+                  dishMap.set(it.name, prev)
+                }
+              }
+              const active = shopOrders.filter((o) => ACTIVE.includes(o.status))
+              const busyTables = new Set(active.map((o) => o.tableId).filter((id) => id != null)).size
+              const rated = shopOrders.filter((o) => o.rating >= 1)
+              const recent = rated
+                .filter((o) => typeof o.review === 'string' && o.review.trim() !== '')
+                .sort((a, b) => b.createdAt - a.createdAt)
+                .slice(0, 5)
+                .map((o) => ({
+                  id: o.id,
+                  rating: o.rating,
+                  review: o.review,
+                  name: String(o.customerName || '').trim().split(/\s+/)[0] || 'Guest',
+                  createdAt: o.createdAt,
+                }))
+              const todayBucket = buckets[buckets.length - 1]
+              return {
+                timezone: tz,
+                days,
+                lowStockThreshold: threshold,
+                sales: buckets,
+                summary: {
+                  ordersToday: todayBucket.orders,
+                  revenueToday: todayBucket.revenue,
+                  openTickets: active.length,
+                  busyTables,
+                  totalTables: tables.length,
+                  menuCount: menu.length,
+                  availableMenuCount: menu.filter((i) => i.available).length,
+                  totalOrders,
+                  totalRevenue,
+                  averageOrderValue: totalOrders ? Math.round(totalRevenue / totalOrders) : 0,
+                },
+                topDishes: [...dishMap.values()].sort((a, b) => b.sold - a.sold || b.revenue - a.revenue).slice(0, 5),
+                reviews: {
+                  count: rated.length,
+                  average: rated.length ? Math.round((rated.reduce((s, o) => s + o.rating, 0) / rated.length) * 10) / 10 : null,
+                  recent,
+                },
+                lowStock: menu
+                  .filter((i) => typeof i.stock === 'number' && i.stock <= threshold)
+                  .sort((a, b) => a.stock - b.stock || a.name.localeCompare(b.name)),
+              }
             },
 
             // Platform: owners open a restaurant, then pay the plan to publish it.

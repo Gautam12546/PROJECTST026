@@ -13,11 +13,26 @@ const FIELDS = [
   ['email', 'Email', 'email', false],
 ]
 
+const TIMEZONES = [
+  'Asia/Kolkata',
+  'Asia/Dubai',
+  'Asia/Singapore',
+  'Asia/Tokyo',
+  'Europe/London',
+  'Europe/Paris',
+  'America/New_York',
+  'America/Chicago',
+  'America/Los_Angeles',
+  'Australia/Sydney',
+  'Etc/UTC',
+]
+
 export default function OwnerRestaurant() {
   const { restaurant, categories, updateRestaurant } = useRestaurant()
-  const [form, setForm] = useState({ tagline: '', phone: '', email: '', about: '', wifiName: '', ...restaurant, wifiPassword: '', clearWifiPassword: false })
+  const [form, setForm] = useState({ tagline: '', phone: '', email: '', about: '', wifiName: '', timezone: 'Asia/Kolkata', lowStockThreshold: 5, ...restaurant, wifiPassword: '', clearWifiPassword: false })
   const [cats, setCats] = useState(categories.join(', '))
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value })
+  const tzOptions = TIMEZONES.includes(form.timezone) ? TIMEZONES : [form.timezone, ...TIMEZONES].filter(Boolean)
   return (
     <>
       <PageHeader title="Restaurant" text="These details appear on your restaurant page, menu and footer. Your web address stays the same so printed QR codes keep working." />
@@ -28,7 +43,8 @@ export default function OwnerRestaurant() {
           const { slug: _slug, id: _id, plan: _plan, acceptingOrders: _a, suspended: _s, createdAt: _c, onlinePayments: _op, payments: _p, hasWifi: _hw, hasWifiPassword: _hwp, ...info } = form
           const list = [...new Set(cats.split(',').map((c) => c.trim()).filter(Boolean))]
           if (!list.length) return toast.error('Add at least one menu category')
-          if ((await updateRestaurant({ ...info, categories: list })) === false) return
+          const threshold = Math.max(0, Math.min(1000, Math.round(Number(info.lowStockThreshold ?? 5))))
+          if ((await updateRestaurant({ ...info, lowStockThreshold: threshold, categories: list })) === false) return
           setForm((f) => ({ ...f, wifiPassword: '', clearWifiPassword: false }))
           toast.success('Details saved')
         }}
@@ -38,6 +54,26 @@ export default function OwnerRestaurant() {
         ))}
         <Field label="Menu categories" id="cats"><input id="cats" className="input" required value={cats} onChange={(e) => setCats(e.target.value)} placeholder="Starters, Mains, Desserts, Drinks" /></Field>
         <p className="text-xs text-restro-text-muted -mt-3">Separate with commas. Up to 12. Dishes keep their category even if you remove it here.</p>
+        <div className="grid gap-5 sm:grid-cols-2 pt-2 border-t border-restro-border">
+          <Field label="Restaurant timezone" id="timezone">
+            <select id="timezone" className="input" value={form.timezone || 'Asia/Kolkata'} onChange={set('timezone')}>
+              {tzOptions.map((tz) => (
+                <option key={tz} value={tz}>{tz}</option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Low-stock alert threshold" id="lowStockThreshold">
+            <input
+              id="lowStockThreshold"
+              type="number"
+              min="0"
+              max="1000"
+              className="input"
+              value={form.lowStockThreshold ?? 5}
+              onChange={set('lowStockThreshold')}
+            />
+          </Field>
+        </div>
         <div className="grid gap-5 sm:grid-cols-2 pt-2 border-t border-restro-border">
           <Field label="Guest WiFi name" id="wifiName">
             <input id="wifiName" className="input" maxLength={64} placeholder="Restaurant WiFi" value={form.wifiName ?? ''} onChange={set('wifiName')} />
