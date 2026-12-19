@@ -15,7 +15,7 @@ const FIELDS = [
 
 export default function OwnerRestaurant() {
   const { restaurant, categories, updateRestaurant } = useRestaurant()
-  const [form, setForm] = useState({ tagline: '', phone: '', email: '', about: '', ...restaurant })
+  const [form, setForm] = useState({ tagline: '', phone: '', email: '', about: '', wifiName: '', ...restaurant, wifiPassword: '', clearWifiPassword: false })
   const [cats, setCats] = useState(categories.join(', '))
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value })
   return (
@@ -25,10 +25,11 @@ export default function OwnerRestaurant() {
         className="panel p-6 space-y-5 max-w-2xl"
         onSubmit={async (e) => {
           e.preventDefault()
-          const { slug: _slug, id: _id, plan: _plan, acceptingOrders: _a, suspended: _s, createdAt: _c, ...info } = form
+          const { slug: _slug, id: _id, plan: _plan, acceptingOrders: _a, suspended: _s, createdAt: _c, onlinePayments: _op, payments: _p, hasWifi: _hw, hasWifiPassword: _hwp, ...info } = form
           const list = [...new Set(cats.split(',').map((c) => c.trim()).filter(Boolean))]
           if (!list.length) return toast.error('Add at least one menu category')
           if ((await updateRestaurant({ ...info, categories: list })) === false) return
+          setForm((f) => ({ ...f, wifiPassword: '', clearWifiPassword: false }))
           toast.success('Details saved')
         }}
       >
@@ -37,6 +38,35 @@ export default function OwnerRestaurant() {
         ))}
         <Field label="Menu categories" id="cats"><input id="cats" className="input" required value={cats} onChange={(e) => setCats(e.target.value)} placeholder="Starters, Mains, Desserts, Drinks" /></Field>
         <p className="text-xs text-restro-text-muted -mt-3">Separate with commas. Up to 12. Dishes keep their category even if you remove it here.</p>
+        <div className="grid gap-5 sm:grid-cols-2 pt-2 border-t border-restro-border">
+          <Field label="Guest WiFi name" id="wifiName">
+            <input id="wifiName" className="input" maxLength={64} placeholder="Restaurant WiFi" value={form.wifiName ?? ''} onChange={set('wifiName')} />
+          </Field>
+          <Field label="Guest WiFi password" id="wifiPassword">
+            <input
+              id="wifiPassword"
+              type="password"
+              autoComplete="new-password"
+              className="input"
+              maxLength={64}
+              placeholder={restaurant.hasWifiPassword ? 'Saved (enter new to replace)' : 'Leave blank for open network'}
+              value={form.wifiPassword ?? ''}
+              onChange={(e) => setForm({ ...form, wifiPassword: e.target.value, clearWifiPassword: false })}
+            />
+          </Field>
+        </div>
+        <p className="text-xs text-restro-text-muted -mt-3">Shown only to guests scanning a table QR code. Leave WiFi name blank to hide.</p>
+        {restaurant.hasWifiPassword && (
+          <label className="flex items-center gap-2 text-sm text-restro-text-secondary">
+            <input
+              type="checkbox"
+              className="accent-restro-gold"
+              checked={Boolean(form.clearWifiPassword)}
+              onChange={(e) => setForm({ ...form, clearWifiPassword: e.target.checked, wifiPassword: e.target.checked ? '' : form.wifiPassword })}
+            />
+            Remove saved WiFi password
+          </label>
+        )}
         <Field label="About" id="about"><textarea id="about" rows="4" className="input" value={form.about ?? ''} onChange={set('about')} /></Field>
         <button className="btn-primary">Save details</button>
       </form>

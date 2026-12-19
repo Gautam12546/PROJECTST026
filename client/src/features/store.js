@@ -15,18 +15,27 @@ const PERIOD_DAYS = 30
 function view(all, slug) {
   const shop = all.shops.find((s) => s.slug === slug)
   const base = { orders: all.orders, shops: all.shops, restaurants: all.shops, shopLoaded: Boolean(shop), notFound: Boolean(slug) && !shop }
-  if (!shop) return { ...base, restaurant: {}, menu: [], tables: [], categories: [], staff: [], shopOrders: [] }
-  const { tables, categories, ownerEmail: _o, plan, payments, ...rest } = shop
+  if (!shop) return { ...base, restaurant: {}, menu: [], tables: [], categories: [], staff: [], shopOrders: [], serviceRequests: [] }
+  const { tables, categories, ownerEmail: _o, plan, payments, wifiPassword, ...rest } = shop
   const status = planStatus(shop)
   return {
     ...base,
-    restaurant: { ...rest, onlinePayments: Boolean(payments), payments: payments || null, acceptingOrders: status === 'active', plan: { status, paidUntil: plan?.paidUntil || null, sample: Boolean(shop.sample) } },
+    restaurant: {
+      ...rest,
+      hasWifi: Boolean(shop.wifiName),
+      hasWifiPassword: Boolean(wifiPassword),
+      onlinePayments: Boolean(payments),
+      payments: payments || null,
+      acceptingOrders: status === 'active',
+      plan: { status, paidUntil: plan?.paidUntil || null, sample: Boolean(shop.sample) },
+    },
     menu: all.menu.filter((m) => m.restaurantSlug === slug),
     tables,
     categories,
     staff: all.staff.filter((p) => p.restaurantSlug === slug),
     // Orders waiting for an online payment are not the kitchen's yet.
     shopOrders: all.orders.filter((o) => o.restaurantSlug === slug && o.status !== 'pending_payment'),
+    serviceRequests: (all.serviceRequests || []).filter((r) => r.restaurantSlug === slug && r.status === 'open'),
   }
 }
 const slugify = (name) =>
@@ -130,11 +139,53 @@ export const useRestaurant = !DEMO_MODE
               })),
             removeItem: (id) => edit((all) => ({ ...all, menu: all.menu.filter((m) => m.id !== id) })),
 
-            updateRestaurant: (patch) => editShop(patch),
+            updateRestaurant: (patch) => {
+              const { clearWifiPassword, wifiPassword, ...rest } = patch || {}
+              const next = { ...rest }
+              if (rest.wifiName === '') next.wifiPassword = ''
+              if (clearWifiPassword) next.wifiPassword = ''
+              else if (wifiPassword) next.wifiPassword = wifiPassword
+              editShop(next)
+            },
             setTables: (tables) => editShop({ tables }),
             addStaff: (person) =>
               edit((all) => ({ ...all, staff: [...all.staff, { ...person, id: `s-${Date.now()}`, restaurantSlug: get().slug }] })),
             removeStaff: (id) => edit((all) => ({ ...all, staff: all.staff.filter((p) => p.id !== id) })),
+            requestService: async (tableId, type) => {
+              const slug = get().slug
+              const now = Date.now()
+              const existing = (get().all.serviceRequests || []).find(
+                (r) => r.restaurantSlug === slug && r.tableId === tableId && r.type === type && r.status === 'open',
+              )
+              if (existing) return { ok: true, data: { ...existing, repeated: true } }
+              const lastDone = (get().all.serviceCooldowns || {})[`${slug}:${tableId}:${type}`] || 0
+              if (lastDone > now) {
+                const retryAfterSeconds = Math.max(1, Math.ceil((lastDone - now) / 1000))
+                return { ok: false, status: 429, retryAfterSeconds, cooldownUntil: lastDone, message: `Please wait ${retryAfterSeconds}s before requesting again.` }
+              }
+              const doc = {
+                id: `srv-${Date.now().toString(36)}`,
+                restaurantSlug: slug,
+                tableId,
+                type,
+                status: 'open',
+                createdAt: now,
+                cooldownUntil: now + 60000,
+              }
+              edit((all) => ({
+                ...all,
+                serviceRequests: [...(all.serviceRequests || []), doc],
+                serviceCooldowns: { ...(all.serviceCooldowns || {}), [`${slug}:${tableId}:${type}`]: doc.cooldownUntil },
+              }))
+              return { ok: true, data: { ...doc, repeated: false } }
+            },
+            resolveService: async (id) => {
+              edit((all) => ({
+                ...all,
+                serviceRequests: (all.serviceRequests || []).map((r) => (r.id === id ? { ...r, status: 'done' } : r)),
+              }))
+              return true
+            },
 
             // Platform: owners open a restaurant, then pay the plan to publish it.
             createShop: async (body, ownerEmail) => {

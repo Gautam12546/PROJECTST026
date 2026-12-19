@@ -1,4 +1,5 @@
 import { Router } from 'express'
+import { rateLimit } from 'express-rate-limit'
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
 import { z } from 'zod'
 import { fail, restrict } from './config.js'
@@ -77,7 +78,7 @@ export function billing(db, cfg, adapters = {}) {
     mode: cfg.PAYMENT_MODE,
   })
 
-  r.get('/plan', (_req, res) => res.json(plan()))
+  r.get('/plan', rateLimit({ windowMs: 60000, limit: 120, standardHeaders: true, legacyHeaders: false }), (_req, res) => res.json(plan()))
 
   // Razorpay calls this when a payment is captured, which covers a customer who closes the tab after paying.
   r.post('/billing/webhook', async (req, res) => {

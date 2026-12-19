@@ -56,12 +56,15 @@ export function shapeShop(shop, manage = false, now = Date.now()) {
     email: shop.email || '',
     about: shop.about || '',
     acceptingOrders: status === 'active',
+    hasWifi: Boolean(shop.wifiName),
     // Whether guests can pay online. The keys themselves never leave the server.
     onlinePayments: Boolean(shop.payments?.keyId),
   }
   if (manage)
     Object.assign(out, {
       id: shop._id,
+      wifiName: shop.wifiName || '',
+      hasWifiPassword: Boolean(shop.wifiPassword),
       plan: { status, paidUntil: shop.plan?.paidUntil || null, sample: Boolean(shop.sample) },
       suspended: Boolean(shop.suspended),
       createdAt: shop.createdAt,

@@ -5,7 +5,8 @@ import PublicLayout from './layouts/PublicLayout'
 import Skeleton from './components/ui/Skeleton'
 import ErrorBoundary from './components/ui/ErrorBoundary'
 import { useAuth } from '@contexts/AuthContext'
-import { DEMO_MODE } from '@services/config'
+import { DEMO_MODE, API_BASE_URL } from '@services/config'
+import { expired } from '@services/api'
 import { useLive } from '@features/live'
 import Assistant from '@features/ai/Assistant'
 import AssistantPage from './pages/AssistantPage'
@@ -85,15 +86,64 @@ function App() {
 
   const { user, loading, offline } = useAuth()
   const identity = user?.id || user?.email || 'visitor'
-  const { ready, error, identity: active } = useLive()
+  const { ready, error, identity: active, slug, shops, sseConnected } = useLive()
+  const managesSlug = Boolean(
+    user && slug && (user.role === 'admin' || (user.role === 'owner' && shops.some((s) => s.slug === slug))),
+  )
   useEffect(() => {
     if (DEMO_MODE || loading || offline) return
     useLive.getState().start(identity)
+  }, [identity, loading, offline])
+  useEffect(() => {
+    if (DEMO_MODE || loading || offline || !ready || !user || typeof EventSource === 'undefined') {
+      useLive.getState().setSseConnected(false)
+      return
+    }
+    const url = `${API_BASE_URL}/events${managesSlug ? `?slug=${encodeURIComponent(slug)}` : ''}`
+    const source = new EventSource(url, { withCredentials: true })
+    const onReady = () => useLive.getState().setSseConnected(true)
+    const onOrder = () => useLive.getState().refresh()
+    const onService = (e) => {
+      try {
+        const payload = JSON.parse(e.data)
+        if (payload.type === 'created') useLive.getState().bumpServiceAlert()
+      } catch {
+        // Ignore malformed event data.
+      }
+      useLive.getState().refresh()
+    }
+    const onExpired = () => {
+      useLive.getState().setSseConnected(false)
+      source.close()
+      expired()
+    }
+    source.addEventListener('ready', onReady)
+    source.addEventListener('order', onOrder)
+    source.addEventListener('service', onService)
+    source.addEventListener('expired', onExpired)
+    source.onerror = () => {
+      useLive.getState().setSseConnected(false)
+    }
+    return () => {
+      useLive.getState().setSseConnected(false)
+      source.close()
+    }
+  }, [identity, loading, offline, ready, user, managesSlug, slug])
+  useEffect(() => {
+    if (DEMO_MODE || loading || offline) return
+    const intervalMs = sseConnected ? 60000 : 15000
     const timer = setInterval(() => {
       if (!document.hidden) useLive.getState().refresh()
-    }, 15000)
-    return () => clearInterval(timer)
-  }, [identity, loading, offline])
+    }, intervalMs)
+    const onVisible = () => {
+      if (!document.hidden) useLive.getState().refresh()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [identity, loading, offline, sseConnected])
   if (offline || (!DEMO_MODE && error && !ready))
     return (
       <main role="alert" className="max-w-md mx-auto my-20 panel p-8">

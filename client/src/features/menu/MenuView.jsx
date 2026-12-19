@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { Minus, Plus, Search, Clock3, Armchair, ShoppingBag, Sparkles } from 'lucide-react'
 import Plate from '@components/ui/Plate'
 import AskMenu from './AskMenu'
+import TableServices from './TableServices'
 import { useRestaurant, cartLines } from '@features/store'
 import { inr, longDate } from '@utils/format'
 
@@ -204,6 +205,7 @@ export default function MenuView({ tableId }) {
         </p>
       </header>
       {restaurant.acceptingOrders === false && <ClosedNotice />}
+      {tableId && <TableServices tableId={tableId} />}
       <MenuBrowser showFilters />
       <section className="mt-20 grid gap-8 lg:grid-cols-[2fr_3fr] items-center panel p-6 sm:p-10">
         <div>
