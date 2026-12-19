@@ -24,10 +24,14 @@ const profile = (u) => ({
   phone: u.phone,
   diet: u.diet,
   verified: !!u.verified,
+  ...(u.role === 'staff' ? { staffRole: u.staffRole, restaurantSlug: u.restaurantSlug } : {}),
 })
 export function auth(db, cfg, hub = null) {
   const users = db.collection('users'),
-    sessions = db.collection('sessions')
+    sessions = db.collection('sessions'),
+    guestSessions = db.collection('guest_sessions'),
+    staff = db.collection('staff')
+  const GUEST_TTL_MS = 30 * 24 * 3600000
   const cookie = {
     httpOnly: true,
     sameSite: cfg.COOKIE_SAMESITE,
@@ -49,12 +53,42 @@ export function auth(db, cfg, hub = null) {
         expiresAt: { $gt: new Date() },
       })
       if (session) {
-        req.user = await users.findOne(
+        const user = await users.findOne(
           { _id: session.userId },
-          { projection: { name: 1, email: 1, role: 1, phone: 1, diet: 1, verified: 1 } },
+          {
+            projection: {
+              name: 1,
+              email: 1,
+              role: 1,
+              phone: 1,
+              diet: 1,
+              verified: 1,
+              staffRole: 1,
+              restaurantId: 1,
+              restaurantSlug: 1,
+              staffActive: 1,
+              disabled: 1,
+            },
+          },
         )
-        if (req.user) req.session = { id: session._id, expiresAt: new Date(session.expiresAt).getTime() }
+        if (user && !user.disabled && (user.role !== 'staff' || user.staffActive)) {
+          req.user = user
+          req.session = { id: session._id, expiresAt: new Date(session.expiresAt).getTime() }
+        } else if (user) {
+          await sessions.deleteOne({ _id: session._id })
+        }
       }
+    }
+    if (req.cookies.guest_sid) {
+      const session = await guestSessions.findOne({
+        _id: digest(req.cookies.guest_sid),
+        expiresAt: { $gt: new Date() },
+      })
+      if (session)
+        req.guestSession = {
+          id: session._id,
+          expiresAt: new Date(session.expiresAt).getTime(),
+        }
     }
     next()
   }
@@ -88,6 +122,81 @@ export function auth(db, cfg, hub = null) {
       text: 'Open this link within 30 minutes.\n' + url,
     })
   }
+  router.post('/guest-session', async (req, res) => {
+    if (req.user) return res.json({ guest: null })
+    const expiresAt = new Date(Date.now() + GUEST_TTL_MS)
+    let guestSession = req.guestSession
+    let raw = req.cookies.guest_sid
+    if (guestSession) {
+      await guestSessions.updateOne({ _id: guestSession.id }, { $set: { expiresAt } })
+    } else {
+      raw = random()
+      guestSession = { id: digest(raw) }
+      await guestSessions.insertOne({ _id: guestSession.id, expiresAt, createdAt: new Date() })
+    }
+    res.cookie('guest_sid', raw, { ...cookie, maxAge: GUEST_TTL_MS }).json({
+      guest: { id: guestSession.id, expiresAt: expiresAt.getTime() },
+    })
+  })
+  router.post('/staff-invites/:token/accept', throttle, async (req, res) => {
+    const token = z.string().regex(/^[a-f0-9]{64}$/).parse(req.params.token)
+    const { password: newPassword } = z.object({ password }).strict().parse(req.body)
+    const tokenHash = digest(token)
+    const invite = await staff.findOne({
+      inviteTokenHash: tokenHash,
+      inviteExpiresAt: { $gt: new Date() },
+      status: 'invited',
+    })
+    if (!invite) fail(404, 'This staff invite is invalid or expired.')
+
+    let user = await users.findOne({ email: invite.email })
+    const reactivating = Boolean(
+      user &&
+        user.role === 'staff' &&
+        user.disabled &&
+        user.staffId === invite.id &&
+        user.restaurantId === invite.restaurantId,
+    )
+    if (user && !reactivating) fail(409, 'An account already uses this email. Ask the owner to invite another address.')
+
+    const credentials = {
+      name: invite.name,
+      email: invite.email,
+      role: 'staff',
+      password: await hashPassword(newPassword),
+      restaurantId: invite.restaurantId,
+      restaurantSlug: invite.restaurantSlug,
+      staffId: invite.id,
+      staffRole: invite.role,
+      staffActive: true,
+      disabled: false,
+    }
+    if (reactivating) {
+      await users.updateOne({ _id: user._id, disabled: true }, { $set: credentials })
+      user = { ...user, ...credentials }
+    } else {
+      user = { _id: randomUUID(), ...credentials, createdAt: new Date() }
+      try {
+        await users.insertOne(user)
+      } catch (e) {
+        if (e.code === 11000) fail(409, 'An account already uses this email. Ask the owner to invite another address.')
+        throw e
+      }
+    }
+
+    const activated = await staff.updateOne(
+      { id: invite.id, restaurantId: invite.restaurantId, inviteTokenHash: tokenHash, status: 'invited' },
+      {
+        $set: { userId: user._id, status: 'active', joinedAt: Date.now() },
+        $unset: { inviteTokenHash: '', inviteExpiresAt: '' },
+      },
+    )
+    if (!activated.matchedCount) {
+      await users.updateOne({ _id: user._id }, { $set: { disabled: true, staffActive: false } })
+      fail(409, 'This staff invite has already been used or revoked.')
+    }
+    await login(req, res, user)
+  })
   router.post('/register', throttle, async (req, res) => {
     const b = z
       .object({
@@ -125,7 +234,7 @@ export function auth(db, cfg, hub = null) {
     const user = await users.findOne({ email: b.email })
     const [salt, key] = (user?.password || random() + ':' + '0'.repeat(128)).split(':')
     const candidate = await derive(b.password, salt, 64, options)
-    if (!timingSafeEqual(candidate, Buffer.from(key, 'hex')) || !user)
+    if (!timingSafeEqual(candidate, Buffer.from(key, 'hex')) || !user || user.disabled || (user.role === 'staff' && !user.staffActive))
       fail(401, 'Invalid email or password.')
     await login(req, res, user, b.remember)
   })

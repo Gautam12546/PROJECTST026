@@ -25,6 +25,18 @@ Plan rules (all enforced by the server):
 - When the plan ends, the page stays visible but ordering stops. Menu, orders and reviews are kept, and the owner can still use the kitchen board and renew.
 - The platform charges owners only. Guests pay the restaurant at the table or counter, and the platform takes no commission.
 
+## Owner workspace and staff access
+
+The homepage is focused on restaurant onboarding: owners can open an account, create a restaurant, review the plan and learn how table QR ordering works. Use **Owner Login** or **Owner Signup** to reach the owner flow. Owner dashboard routes require authentication and are scoped to restaurants owned by that account.
+
+Owners can invite staff from **Owner > Staff access**. Each invitation is single-use and expires after seven days. Staff sign in to the assigned restaurant only:
+
+- **Manager** can manage menu, tables, restaurant details, analytics, kitchen orders and table-service requests.
+- **Kitchen** can view orders and advance them through the kitchen workflow.
+- **Floor** can view and resolve waiter calls and bill requests.
+
+Staff permissions do not include restaurant payments, publishing, staff administration or restaurant-wide settings. Revoking access disables the account and its active sessions. Owner authentication and controls remain separate from staff access.
+
 ## Quick start
 
 Requirements: Node 22.16+ and MongoDB 7 (Docker is the easiest way).
@@ -76,12 +88,17 @@ Two separate payments exist, and they use different Razorpay accounts:
 
 So an order at restaurant B settles only in B's Razorpay account and bank, an order at C only in C's. The platform never holds guests' money.
 
+Guests can scan a table QR code and order without registering. The browser automatically receives a 30-day, HttpOnly guest-session cookie. Each order has a random ID and a separate high-entropy tracking token; only a hash of the token is stored on the server, while the browser keeps the token locally to authorize order details and payments. The guest session scopes **My orders** and real-time updates to that browser. Owner and staff sign-in is unchanged.
+
+Scanning a table QR opens a restaurant-branded guest experience with the table preselected, search and dietary filters, a persistent cart, order tracking, waiter/bill requests, and restaurant-scoped Restro AI help. Guest navigation stays within that restaurant; the mobile bottom bar provides Menu, Cart, My Orders and Help. Order details can be printed or saved as a receipt.
+
 How it works:
 
 1. The owner opens **Owner > Online payments** and pastes their Razorpay Key ID and Secret (optionally a webhook secret). The server checks the keys with Razorpay, then stores them AES-256-GCM encrypted. The secret is never sent back to the browser.
 2. Guests of that restaurant then see **Pay online** at checkout. The server creates the Razorpay order with *that restaurant's* keys and the total it calculates itself, so the browser cannot change the price.
 3. The order stays **Awaiting payment** and is hidden from the kitchen until the payment is confirmed (checkout signature, or the restaurant's signed webhook). A confirmed payment from another restaurant's keys is rejected. If the guest closes the window they can pay or cancel from the order page.
-4. Paid orders show **PAID ONLINE** on the kitchen board. Online payment is optional: restaurants without keys keep "pay at the counter / at the table".
+4. Each confirmed payment creates one credit entry in that restaurant's wallet ledger, visible only to its owner in **Online payments**. This ledger records transactions; it does not hold or route funds. Razorpay settles directly to the restaurant's account.
+5. Paid orders show **PAID ONLINE** on the kitchen board. Online payment is optional: restaurants without keys keep "pay at the counter / at the table".
 
 Setup notes:
 
@@ -137,9 +154,11 @@ GET  /api/restaurants?q=                           public directory (live restau
 POST /api/restaurants                              owner: create a restaurant (hidden until paid)
 GET  /api/my/restaurants                           owner: my restaurants
 GET  /api/me/overview                              me, my orders, (admin: all restaurants and accounts)
+POST /api/auth/guest-session                       create or renew an anonymous guest session
 GET  /api/restaurants/:slug/state                  storefront data (owners also get orders and staff)
 GET  /api/restaurants/:slug/reviews                real guest reviews
 POST /api/restaurants/:slug/orders                 place an order (dine-in with table, or takeaway)
+GET  /api/restaurants/:slug/orders/:id             customer: view own order with guest tracking token
 PATCH /api/restaurants/:slug/orders/:id            kitchen status (owner) / rating (guest) / cancel
 PUT  /api/restaurants/:slug, /tables               owner: details and categories, number of tables
 POST|PATCH|DELETE /api/restaurants/:slug/menu...   owner: dishes
@@ -148,6 +167,7 @@ POST /api/restaurants/:slug/subscription/verify    owner: confirm the payment
 POST /api/billing/webhook                          Razorpay webhook (owner plan)
 POST /api/billing/webhook/:slug                    Razorpay webhook (that restaurant's orders)
 PUT/DELETE /api/restaurants/:slug/payments         owner: connect / remove the restaurant's Razorpay keys
+GET  /api/restaurants/:slug/payments/ledger        owner: that restaurant's guest payment ledger
 POST /api/restaurants/:slug/orders/:id/pay         guest: start or restart payment of an order
 POST /api/restaurants/:slug/orders/:id/pay/verify  guest: confirm the payment
 PATCH /api/admin/restaurants/:slug                 admin: suspend or restore

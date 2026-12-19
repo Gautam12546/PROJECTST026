@@ -85,12 +85,16 @@ export function SectionHeading({ eyebrow, title, text, center = false, children 
 
 export const BRAND = 'Restro'
 /** The platform logo by default; pass a restaurant's name and link to brand a restaurant page. */
-export function Logo({ to = '/', name = BRAND }) {
+export function Logo({ to = '/', name = BRAND, imageUrl = '' }) {
   return (
     <Link to={to} className="inline-flex items-center gap-3 group" aria-label={`${name} home`}>
-      <span className="grid place-items-center w-10 h-10 rounded-full border border-restro-gold/70 text-restro-gold bg-restro-gold/10 transition-colors group-hover:bg-restro-gold/20">
-        <UtensilsCrossed size={18} aria-hidden="true" />
-      </span>
+      {imageUrl ? (
+        <img src={imageUrl} alt="" className="w-10 h-10 rounded-full border border-restro-gold/70 object-cover" />
+      ) : (
+        <span className="grid place-items-center w-10 h-10 rounded-full border border-restro-gold/70 text-restro-gold bg-restro-gold/10 transition-colors group-hover:bg-restro-gold/20">
+          <UtensilsCrossed size={18} aria-hidden="true" />
+        </span>
+      )}
       <span className="leading-none">
         <span className="block font-display font-bold text-[1.45rem] tracking-wide text-restro-text-primary">{name}</span>
       </span>

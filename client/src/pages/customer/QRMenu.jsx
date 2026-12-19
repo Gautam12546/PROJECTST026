@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom'
 import MenuView from '@features/menu/MenuView'
 import { EmptyState } from '@components/ui/kit'
 import { useRestaurant } from '@features/store'
+import { saveGuestDiningContext } from '@features/guestDining'
 
 // Opened by scanning a table's QR code: /r/:slug/table/:tableId
 export default function QRMenu() {
@@ -13,8 +14,11 @@ export default function QRMenu() {
   const table = tables.find((t) => t.id === Number(tableId))
 
   useEffect(() => {
-    if (table) setTable(table.id)
-  }, [table, setTable])
+    if (table) {
+      saveGuestDiningContext(slug, table.id)
+      setTable(table.id)
+    }
+  }, [slug, table, setTable])
 
   if (!table) {
     return (

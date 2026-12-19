@@ -156,6 +156,108 @@ test('Each restaurant has its own menu, tables and orders; owners cannot touch e
   assert.deepEqual(await lookup(db, u, { resource: 'menu', search: null, orderId: null }, null), [])
 })
 
+test('Owner staff invites are single-use, restaurant-scoped, permission-limited, and revocable', async () => {
+  const staffDb = fakeDb()
+  await indexes(staffDb)
+  const staffApp = createApp(staffDb, cfg)
+  const ownerA = await who('staffownerA', 'owner', staffApp)
+  const ownerB = await who('staffownerB', 'owner', staffApp)
+  const diner = await who('staffdiner', 'customer', staffApp)
+  const slugA = await openShop(ownerA, 'Staff Alpha')
+  const slugB = await openShop(ownerB, 'Staff Beta')
+
+  await put(ownerA, `restaurants/${slugA}`).send({
+    name: 'Staff Alpha',
+    address: '1 Test Road',
+    hours: '9 to 9',
+    logo: 'https://images.example.test/alpha-logo.png',
+  }).expect(204)
+  assert.equal((await request(staffApp).get(`/api/restaurants/${slugA}/state`).expect(200)).body.restaurant.logo, 'https://images.example.test/alpha-logo.png')
+  await put(ownerA, `restaurants/${slugA}`).send({
+    name: 'Staff Alpha',
+    address: '1 Test Road',
+    hours: '9 to 9',
+    logo: 'javascript:alert(1)',
+  }).expect(400)
+
+  await post(ownerA, `restaurants/${slugA}/menu`).send(dish({ name: 'Stocked curry', stock: 3 })).expect(201)
+  const dishId = (await ownerA.get(`/api/restaurants/${slugA}/state`)).body.menu[0].id
+  const orderBody = { type: 'dine-in', tableId: 1, note: '', payment: 'counter', items: [{ id: dishId, qty: 1 }] }
+  const rejected = (await post(diner, `restaurants/${slugA}/orders`).send(orderBody).expect(201)).body
+  await patch(ownerA, `restaurants/${slugA}/orders/${rejected.id}`).send({ status: 'cancelled' }).expect(204)
+  assert.equal((await ownerA.get(`/api/restaurants/${slugA}/state`)).body.menu[0].stock, 3)
+  const placed = (await post(diner, `restaurants/${slugA}/orders`).send(orderBody).expect(201)).body
+  const service = (await post(diner, `restaurants/${slugA}/table-service`).send({ tableId: 1, type: 'waiter' }).expect(201)).body
+
+  async function invite(role, name) {
+    const response = await post(ownerA, `restaurants/${slugA}/staff`)
+      .send({ name, email: `${name}@example.org`, role })
+      .expect(201)
+    const token = new URL(response.body.inviteUrl).pathname.split('/').pop()
+    const stored = await staffDb.collection('staff').findOne({ id: response.body.id })
+    assert.ok(stored.inviteTokenHash)
+    assert.ok(!JSON.stringify(stored).includes(token))
+    return { id: response.body.id, token, email: `${name}@example.org` }
+  }
+
+  const kitchenInvite = await invite('Kitchen', 'cook')
+  await post(ownerB, `restaurants/${slugA}/staff`).send({ name: 'Intruder', email: 'intruder@example.org', role: 'Kitchen' }).expect(403)
+  const kitchen = request.agent(staffApp)
+  await post(kitchen, `auth/staff-invites/${kitchenInvite.token}/accept`).send({ password: 'kitchen-password-123' }).expect(200)
+  assert.deepEqual(
+    ((await kitchen.get('/api/auth/me').expect(200)).body),
+    {
+      id: (await staffDb.collection('users').findOne({ email: kitchenInvite.email }))._id,
+      name: 'cook',
+      email: kitchenInvite.email,
+      role: 'staff',
+      verified: false,
+      staffRole: 'Kitchen',
+      restaurantSlug: slugA,
+    },
+  )
+  await post(kitchen, `auth/staff-invites/${kitchenInvite.token}/accept`).send({ password: 'kitchen-password-123' }).expect(404)
+  const kitchenShops = (await kitchen.get('/api/my/restaurants').expect(200)).body
+  assert.deepEqual(kitchenShops.map((s) => s.slug), [slugA])
+  const kitchenState = (await kitchen.get(`/api/restaurants/${slugA}/state`).expect(200)).body
+  assert.deepEqual(kitchenState.orders.map((o) => o.id), [placed.id, rejected.id])
+  assert.deepEqual(kitchenState.serviceRequests, [])
+  await patch(kitchen, `restaurants/${slugA}/orders/${placed.id}`).send({ status: 'preparing' }).expect(204)
+  await patch(kitchen, `restaurants/${slugA}/orders/${placed.id}`).send({ status: 'cancelled' }).expect(403)
+  await post(kitchen, `restaurants/${slugA}/menu`).send(dish()).expect(403)
+  await kitchen.get(`/api/restaurants/${slugA}/dashboard`).expect(403)
+  await kitchen.get(`/api/restaurants/${slugA}/payments/ledger`).expect(403)
+  await kitchen.get(`/api/restaurants/${slugB}/dashboard`).expect(403)
+  const otherState = (await kitchen.get(`/api/restaurants/${slugB}/state`).expect(200)).body
+  assert.deepEqual([otherState.orders.length, otherState.staff.length, otherState.serviceRequests.length], [0, 0, 0])
+
+  const floorInvite = await invite('Floor', 'floor')
+  const floor = request.agent(staffApp)
+  await post(floor, `auth/staff-invites/${floorInvite.token}/accept`).send({ password: 'floor-password-123' }).expect(200)
+  const floorState = (await floor.get(`/api/restaurants/${slugA}/state`).expect(200)).body
+  assert.deepEqual(floorState.orders, [])
+  assert.deepEqual(floorState.serviceRequests.map((r) => r.id), [service.id])
+  await patch(floor, `restaurants/${slugA}/table-service/${service.id}`).send({ status: 'done' }).expect(204)
+  await patch(floor, `restaurants/${slugA}/orders/${placed.id}`).send({ status: 'ready' }).expect(403)
+  await floor.get(`/api/restaurants/${slugA}/dashboard`).expect(403)
+
+  const managerInvite = await invite('Manager', 'manager')
+  const manager = request.agent(staffApp)
+  await post(manager, `auth/staff-invites/${managerInvite.token}/accept`).send({ password: 'manager-password-123' }).expect(200)
+  await post(manager, `restaurants/${slugA}/menu`).send(dish({ name: 'Manager-added dish' })).expect(201)
+  await manager.get(`/api/restaurants/${slugA}/dashboard`).expect(200)
+  await manager.get(`/api/restaurants/${slugA}/payments/ledger`).expect(403)
+  await manager.get(`/api/restaurants/${slugA}/state`).expect(200)
+
+  await del(ownerA, `restaurants/${slugA}/staff/${kitchenInvite.id}`).expect(204)
+  await kitchen.get('/api/auth/me').expect(401)
+  await post(kitchen, 'auth/login').send({ email: kitchenInvite.email, password: 'kitchen-password-123' }).expect(401)
+  const renewed = await invite('Kitchen', 'cook')
+  const reactivated = request.agent(staffApp)
+  await post(reactivated, `auth/staff-invites/${renewed.token}/accept`).send({ password: 'new-kitchen-password-123' }).expect(200)
+  assert.equal((await reactivated.get('/api/auth/me').expect(200)).body.staffRole, 'Kitchen')
+})
+
 test('Reviews belong to the restaurant that was rated', async () => {
   const o1 = await who('rev1', 'owner'),
     o2 = await who('rev2', 'owner'),
@@ -296,7 +398,7 @@ test('Online order payments settle into the restaurant that took the order, usin
     return (await request(papp).get(`/api/restaurants/${slug}/state`)).body.menu[0].id
   }
   const [da, dbb] = [await dishOf(ownerA, sa), await dishOf(ownerB, sb)]
-  const order = (id, extra = {}) => ({ type: 'takeaway', note: '', payment: 'online', items: [{ id, qty: 2 }], ...extra })
+  const order = (id, extra = {}) => ({ type: 'dine-in', tableId: 1, note: '', payment: 'online', items: [{ id, qty: 2 }], ...extra })
 
   // Not possible until the restaurant connects its own account.
   await post(diner, `restaurants/${sa}/orders`).send(order(da)).expect(400)
@@ -324,8 +426,10 @@ test('Online order payments settle into the restaurant that took the order, usin
   const ob = (await post(diner, `restaurants/${sb}/orders`).send(order(dbb)).expect(201)).body
   assert.equal(oa.payment.keyId, KEYS.A.keyId)
   assert.equal(ob.payment.keyId, KEYS.B.keyId)
+  assert.equal((await diner.get('/api/me/overview')).body.orders.find((o) => o.id === oa.id).tableId, 1)
   assert.deepEqual(calls.map((c) => [c.keyId, c.amount]), [[KEYS.A.keyId, 30000], [KEYS.B.keyId, 30000]])
   assert.equal(calls[0].notes.restaurant, sa)
+  assert.deepEqual((await ownerA.get(`/api/restaurants/${sa}/payments/ledger`).expect(200)).body.entries, [])
   // Unpaid online orders stay away from the kitchen but the guest can see them.
   assert.equal((await ownerA.get(`/api/restaurants/${sa}/state`)).body.orders.length, 0)
   const seen = (await diner.get('/api/me/overview')).body.orders.find((o) => o.id === oa.id)
@@ -346,9 +450,18 @@ test('Online order payments settle into the restaurant that took the order, usin
   const kitchen = (await ownerA.get(`/api/restaurants/${sa}/state`)).body.orders
   assert.deepEqual(kitchen.map((o) => [o.id, o.status, o.paymentStatus]), [[oa.id, 'placed', 'paid']])
   assert.equal((await ownerB.get(`/api/restaurants/${sb}/state`)).body.orders.length, 0) // B's is still unpaid
+  const ledgerA = (await ownerA.get(`/api/restaurants/${sa}/payments/ledger`).expect(200)).body.entries
+  assert.deepEqual(ledgerA.map((e) => [e.orderId, e.amountPaise, e.direction]), [[oa.id, 30000, 'credit']])
+  assert.deepEqual((await ownerB.get(`/api/restaurants/${sb}/payments/ledger`).expect(200)).body.entries, [])
+  await ownerB.get(`/api/restaurants/${sa}/payments/ledger`).expect(403)
+  await diner.get(`/api/restaurants/${sa}/payments/ledger`).expect(403)
   // A paid online order cannot be cancelled by the guest (it would need a refund); an unpaid one can.
   await patch(diner, `restaurants/${sa}/orders/${oa.id}`).send({ status: 'cancelled' }).expect(409)
-  await patch(diner, `restaurants/${sb}/orders/${ob.id}`).send({ status: 'cancelled' }).expect(204)
+  const sigB = hmac(KEYS.B.keySecret, `${ob.payment.orderId}|pay_B1`)
+  await verify(diner, sb, ob.id, { paymentId: 'pay_B1', signature: sigB }).expect(200)
+  const ledgerB = (await ownerB.get(`/api/restaurants/${sb}/payments/ledger`).expect(200)).body.entries
+  assert.deepEqual(ledgerB.map((e) => [e.orderId, e.amountPaise, e.direction]), [[ob.id, 30000, 'credit']])
+  await patch(diner, `restaurants/${sb}/orders/${ob.id}`).send({ status: 'cancelled' }).expect(409)
 
   // Webhook: the restaurant's own secret only, and only for the full amount.
   const oc = (await post(diner, `restaurants/${sa}/orders`).send(order(da)).expect(201)).body
@@ -359,7 +472,9 @@ test('Online order payments settle into the restaurant that took the order, usin
   await hook(sa, event(100), 'hook-secret-A').expect(200)
   assert.equal(await status(), undefined) // wrong amount: ignored
   await hook(sa, event(30000), 'hook-secret-A').expect(200)
+  await hook(sa, event(30000), 'hook-secret-A').expect(200) // repeated webhook does not add another credit
   assert.equal(await status(), 'placed')
+  assert.equal((await ownerA.get(`/api/restaurants/${sa}/payments/ledger`).expect(200)).body.entries.length, 2)
   await hook(sb, event(30000), 'hook-secret-A').expect(404) // B has no webhook secret
 
   // A payment service outage leaves no half-created order behind.
@@ -375,4 +490,137 @@ test('Online order payments settle into the restaurant that took the order, usin
   await post(diner, `restaurants/${sa}/orders`).send(order(da)).expect(400)
   // Cash and counter orders are untouched by all of this.
   await post(diner, `restaurants/${sa}/orders`).send(order(da, { payment: 'counter' })).expect(201)
+})
+
+test('Guest checkout persists isolated sessions and tracking tokens across cash and Razorpay orders', async () => {
+  const created = []
+  const razorpayFor = (keyId) => ({
+    ping: async () => true,
+    createOrder: async (o) => {
+      created.push({ keyId, ...o })
+      return { id: `guest_order_${created.length}` }
+    },
+  })
+  const gapp = createApp(db, cfg, { razorpayFor })
+  const owner = await who('guestowner', 'owner', gapp)
+  const slug = await openShop(owner, 'Guest Table')
+  const ownerB = await who('guestownerb', 'owner', gapp)
+  const slugB = await openShop(ownerB, 'Guest Table B')
+  const keyId = 'rzp_test_GUESTAAAA'
+  const keySecret = 'guest-restaurant-secret'
+  const keyIdB = 'rzp_live_GUESTBBBB'
+  const keySecretB = 'guest-restaurant-b-secret'
+  await put(owner, `restaurants/${slug}/payments`).send({ keyId, keySecret }).expect(204)
+  await put(ownerB, `restaurants/${slugB}/payments`).send({ keyId: keyIdB, keySecret: keySecretB }).expect(204)
+  await post(owner, `restaurants/${slug}/menu`).send(dish({ price: 85 })).expect(201)
+  await post(ownerB, `restaurants/${slugB}/menu`).send(dish({ price: 120 })).expect(201)
+  const menuId = (await owner.get(`/api/restaurants/${slug}/state`)).body.menu[0].id
+  const menuIdB = (await ownerB.get(`/api/restaurants/${slugB}/state`)).body.menu[0].id
+  const first = request.agent(gapp)
+  const second = request.agent(gapp)
+  const firstSession = await post(first, 'auth/guest-session').send({}).expect(200)
+  const cookie = firstSession.headers['set-cookie'].join('; ')
+  const reopenedOverview = (await request(gapp).get('/api/me/overview').set('Cookie', cookie.split(';')[0]).expect(200)).body
+  assert.match(cookie, /HttpOnly/i)
+  assert.match(cookie, /Path=\/api/i)
+  assert.match(cookie, /SameSite=Lax/i)
+  const firstGuestId = firstSession.body.guest.id
+  assert.equal(reopenedOverview.viewer, `guest:${firstGuestId}`)
+  assert.equal((await post(first, 'auth/guest-session').send({}).expect(200)).body.guest.id, firstGuestId)
+  const secondGuestId = (await post(second, 'auth/guest-session').send({}).expect(200)).body.guest.id
+  assert.notEqual(firstGuestId, secondGuestId)
+
+  const orderBody = (payment, customerName, id = menuId) => ({
+    type: 'dine-in',
+    tableId: 1,
+    payment,
+    customerName,
+    items: [{ id, qty: 1 }],
+  })
+  await post(request(gapp), `restaurants/${slug}/orders`).send(orderBody('counter', 'No session')).expect(401)
+  await post(first, `restaurants/${slug}/orders`).send(orderBody('counter')).expect(400)
+  await first.post(`/api/restaurants/${slug}/orders`).send(orderBody('counter', 'Missing origin')).expect(403)
+  const firstOrder = (await post(first, `restaurants/${slug}/orders`).send(orderBody('counter', 'Guest One')).expect(201)).body
+  const secondOrder = (await post(second, `restaurants/${slug}/orders`).send(orderBody('counter', 'Guest Two')).expect(201)).body
+  const onlineOrder = (await post(first, `restaurants/${slug}/orders`).send(orderBody('online', 'Guest One')).expect(201)).body
+  const onlineOrderB = (await post(first, `restaurants/${slugB}/orders`).send(orderBody('online', 'Guest One', menuIdB)).expect(201)).body
+  assert.match(firstOrder.id, /^[\da-f-]{36}$/i)
+  assert.equal(firstOrder.trackingToken.length, 64)
+  assert.notEqual(firstOrder.trackingToken, secondOrder.trackingToken)
+  assert.equal(onlineOrder.payment.keyId, keyId)
+  assert.equal(onlineOrderB.payment.keyId, keyIdB)
+  assert.deepEqual(created.map((call) => [call.keyId, call.amount]), [[keyId, 8500], [keyIdB, 12000]])
+
+  const firstOverview = (await first.get('/api/me/overview').expect(200)).body
+  const secondOverview = (await second.get('/api/me/overview').expect(200)).body
+  const reopenedOrders = (
+    await request(gapp).get('/api/me/overview').set('Cookie', cookie.split(';')[0]).expect(200)
+  ).body.orders
+  assert.equal(firstOverview.viewer, `guest:${firstGuestId}`)
+  assert.deepEqual(firstOverview.orders.map((o) => o.id).sort(), [firstOrder.id, onlineOrder.id, onlineOrderB.id].sort())
+  assert.deepEqual(reopenedOrders.map((o) => o.id).sort(), firstOverview.orders.map((o) => o.id).sort())
+  assert.deepEqual(secondOverview.orders.map((o) => o.id), [secondOrder.id])
+  assert.ok(!JSON.stringify(firstOverview).includes('trackingTokenHash'))
+  await first.get(`/api/restaurants/${slug}/orders/${firstOrder.id}`).expect(404)
+  await second
+    .get(`/api/restaurants/${slug}/orders/${firstOrder.id}`)
+    .set('X-Order-Tracking-Token', firstOrder.trackingToken)
+    .expect(404)
+  await first
+    .get(`/api/restaurants/${slug}/orders/${secondOrder.id}`)
+    .set('X-Order-Tracking-Token', secondOrder.trackingToken)
+    .expect(404)
+  await first
+    .get(`/api/restaurants/${slug}/orders/${firstOrder.id}`)
+    .set('X-Order-Tracking-Token', secondOrder.trackingToken)
+    .expect(404)
+  await first
+    .get(`/api/restaurants/${slugB}/orders/${onlineOrder.id}`)
+    .set('X-Order-Tracking-Token', onlineOrder.trackingToken)
+    .expect(404)
+  const ownOrder = await first
+    .get(`/api/restaurants/${slug}/orders/${firstOrder.id}`)
+    .set('X-Order-Tracking-Token', firstOrder.trackingToken)
+    .expect(200)
+  assert.equal(ownOrder.body.customerName, 'Guest One')
+  assert.equal(ownOrder.body.payment, 'counter')
+  assert.ok(!JSON.stringify(ownOrder.body).includes('trackingTokenHash'))
+
+  await post(first, `restaurants/${slug}/orders/${onlineOrder.id}/pay`).send({}).expect(404)
+  const checkout = await post(first, `restaurants/${slug}/orders/${onlineOrder.id}/pay`)
+    .set('X-Order-Tracking-Token', onlineOrder.trackingToken)
+    .send({})
+    .expect(200)
+  assert.equal(checkout.body.keyId, keyId)
+  const signature = hmac(keySecret, `${checkout.body.orderId}|guest_payment_1`)
+  await post(second, `restaurants/${slug}/orders/${onlineOrder.id}/pay/verify`)
+    .set('X-Order-Tracking-Token', onlineOrder.trackingToken)
+    .send({ paymentId: 'guest_payment_1', signature })
+    .expect(404)
+  await post(first, `restaurants/${slug}/orders/${onlineOrder.id}/pay/verify`)
+    .set('X-Order-Tracking-Token', onlineOrder.trackingToken)
+    .send({ paymentId: 'guest_payment_1', signature })
+    .expect(200)
+  const checkoutB = await post(first, `restaurants/${slugB}/orders/${onlineOrderB.id}/pay`)
+    .set('X-Order-Tracking-Token', onlineOrder.trackingToken)
+    .send({})
+    .expect(404)
+  assert.equal(checkoutB.body.message, 'Order not found.')
+  const correctCheckoutB = await post(first, `restaurants/${slugB}/orders/${onlineOrderB.id}/pay`)
+    .set('X-Order-Tracking-Token', onlineOrderB.trackingToken)
+    .send({})
+    .expect(200)
+  assert.equal(correctCheckoutB.body.keyId, keyIdB)
+  await post(first, `restaurants/${slugB}/orders/${onlineOrderB.id}/pay/verify`)
+    .set('X-Order-Tracking-Token', onlineOrderB.trackingToken)
+    .send({ paymentId: 'guest_payment_B', signature: hmac(keySecret, `${correctCheckoutB.body.orderId}|guest_payment_B`) })
+    .expect(400)
+  await post(first, `restaurants/${slugB}/orders/${onlineOrderB.id}/pay/verify`)
+    .set('X-Order-Tracking-Token', onlineOrderB.trackingToken)
+    .send({ paymentId: 'guest_payment_B', signature: hmac(keySecretB, `${correctCheckoutB.body.orderId}|guest_payment_B`) })
+    .expect(200)
+  const ledger = (await owner.get(`/api/restaurants/${slug}/payments/ledger`).expect(200)).body.entries
+  assert.deepEqual(ledger.map((entry) => [entry.orderId, entry.amountPaise]), [[onlineOrder.id, 8500]])
+  const ledgerB = (await ownerB.get(`/api/restaurants/${slugB}/payments/ledger`).expect(200)).body.entries
+  assert.deepEqual(ledgerB.map((entry) => [entry.orderId, entry.amountPaise]), [[onlineOrderB.id, 12000]])
 })

@@ -1,8 +1,7 @@
 import { Link } from 'react-router-dom'
-import { ArrowRight, QrCode, Store, Smartphone, ChefHat, Check, BadgeIndianRupee, ScanLine, Search } from 'lucide-react'
+import { ArrowRight, QrCode, Store, Smartphone, ChefHat, Check, BadgeIndianRupee, ScanLine, BarChart3, UsersRound, Wallet, ClipboardList } from 'lucide-react'
 import { SectionHeading } from '@components/ui/kit'
-import { RestaurantCard } from '@features/shops/Directory'
-import { useDirectory, usePlan } from '@features/shops'
+import { usePlan } from '@features/shops'
 import { useAuth } from '@contexts/AuthContext'
 import { useSEO } from '@utils/seo'
 import { inr } from '@utils/format'
@@ -27,9 +26,10 @@ function Hero({ plan }) {
           </p>
           <div className="flex flex-wrap items-center gap-3 mt-10">
             <Link to={user?.role === 'owner' ? '/owner/new' : '/register?as=owner'} className="btn-primary !px-8 !py-3.5">
-              Open your restaurant for {inr(plan.priceInr)} <ArrowRight size={18} aria-hidden="true" />
+              Open Your Restaurant for {inr(plan.priceInr)} <ArrowRight size={18} aria-hidden="true" />
             </Link>
-            <Link to="/restaurants" className="btn-secondary !px-8 !py-3.5">Browse restaurants</Link>
+            <Link to="/login?as=owner" className="btn-secondary !px-8 !py-3.5">Owner Login</Link>
+            <Link to="/register?as=owner" className="btn-outline-gold !px-8 !py-3.5">Owner Signup</Link>
           </div>
           <p className="mt-5 text-sm text-restro-text-muted">
             {inr(plan.priceInr)} every {plan.periodDays} days per restaurant. No setup fee, no commission on your orders.
@@ -52,6 +52,38 @@ function Hero({ plan }) {
             </div>
           </div>
         </div>
+      </div>
+    </section>
+  )
+}
+
+const FEATURES = [
+  [Store, 'Your restaurant, your brand', 'Manage your restaurant details, logo, hours and guest-facing page.'],
+  [ChefHat, 'A menu your team controls', 'Set categories, prices, photos, dietary tags, stock and availability.'],
+  [QrCode, 'A QR code for every table', 'Print unique table codes that open the right restaurant menu with the table selected.'],
+  [ClipboardList, 'A live kitchen board', 'Accept tickets, update order status and hear alerts when new orders arrive.'],
+  [UsersRound, 'Tools for the whole team', 'Invite staff with restaurant-scoped Manager, Kitchen or Floor permissions.'],
+  [BarChart3, 'Service and sales insights', 'Track waiter requests, guest feedback, sales and top-selling dishes.'],
+  [Wallet, 'Payments kept separate', 'Configure your restaurant’s Razorpay account and see its guest-payment ledger.'],
+  [BadgeIndianRupee, 'Simple publishing plan', 'Publish or renew each restaurant separately. Customer food payments never fund the platform plan.'],
+]
+
+function Features() {
+  return (
+    <section className="border-y border-restro-border bg-restro-bg-elevated">
+      <div className="max-w-7xl mx-auto px-4 md:px-8 py-20 lg:py-24">
+        <SectionHeading center eyebrow="Owner tools" title="Everything your restaurant needs to take orders" text="One workspace for your menu, tables, team, kitchen and payments." />
+        <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 mt-12">
+          {FEATURES.map(([Icon, title, text]) => (
+            <li key={title} className="panel p-6">
+              <span className="grid place-items-center w-11 h-11 rounded-full border border-restro-gold/50 bg-restro-gold/10 text-restro-gold">
+                <Icon size={19} aria-hidden="true" />
+              </span>
+              <h3 className="font-display text-heading-sm mt-4">{title}</h3>
+              <p className="text-restro-text-secondary text-sm mt-2 leading-relaxed">{text}</p>
+            </li>
+          ))}
+        </ul>
       </div>
     </section>
   )
@@ -122,36 +154,13 @@ function Pricing({ plan }) {
   )
 }
 
-function Restaurants() {
-  const { list, loaded } = useDirectory()
-  return (
-    <section id="restaurants" className="max-w-7xl mx-auto px-4 md:px-8 py-20 lg:py-24">
-      <div className="flex flex-wrap items-end justify-between gap-5">
-        <SectionHeading eyebrow="Order now" title="Restaurants on Restro" text="Pick a restaurant to see its menu. At the table, scan its QR code instead." />
-        <Link to="/restaurants" className="btn-outline-gold"><Search size={16} aria-hidden="true" /> Search all restaurants</Link>
-      </div>
-      {!loaded ? null : list.length ? (
-        <ul className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 mt-10">
-          {list.slice(0, 6).map((s) => <RestaurantCard key={s.slug} shop={s} />)}
-        </ul>
-      ) : (
-        <div className="panel p-10 mt-10 text-center">
-          <p className="font-display text-heading-md">No restaurants yet</p>
-          <p className="text-restro-text-secondary mt-2 mb-6">Be the first to open yours.</p>
-          <Link to="/register?as=owner" className="btn-primary">Open your restaurant</Link>
-        </div>
-      )}
-    </section>
-  )
-}
-
 export default function Landing() {
   const plan = usePlan()
   useSEO({ title: 'Restro | Restaurant ordering with table QR codes', description: 'Open your restaurant online, print table QR codes and take orders from every table. One small plan, no commission.' })
   return (
     <>
       <Hero plan={plan} />
-      <Restaurants />
+      <Features />
       <HowItWorks />
       <Pricing plan={plan} />
     </>

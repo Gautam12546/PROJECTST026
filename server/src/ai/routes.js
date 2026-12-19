@@ -1,6 +1,6 @@
 import { Router } from 'express'
 import { randomUUID } from 'node:crypto'
-import { rateLimit } from 'express-rate-limit'
+import { rateLimit, ipKeyGenerator } from 'express-rate-limit'
 import { z } from 'zod'
 import { restrict, fail, clean } from '../config.js'
 import { isManager, planStatus } from '../tenant.js'
@@ -15,6 +15,7 @@ const chat = z
     conversationId: z.string().uuid().optional(),
     page: z.enum(['menu', 'orders', 'work', 'cart', 'general']).default('general'),
     slug: z.string().trim().toLowerCase().max(60).optional(),
+    tableId: z.number().int().min(1).max(10000).optional(),
   })
   .strict()
 const publicTurn = ({ _id, message, answer, sources, action, createdAt }) => ({
@@ -40,7 +41,12 @@ export function aiRoutes(db, cfg, adapters) {
     turns = db.collection('turns'),
     services = providers(cfg, adapters)
   // The built-in assistant costs nothing per question, so it allows more than the paid OpenAI one.
-  const limit = (n) => rateLimit({ windowMs: 60000, limit: usesModel(cfg, adapters) ? n : n * 4, keyGenerator: (req) => req.user._id })
+  const limit = (n) =>
+    rateLimit({
+      windowMs: 60000,
+      limit: usesModel(cfg, adapters) ? n : n * 4,
+      keyGenerator: (req) => String(req.user?._id || req.guestSession?.id || ipKeyGenerator(req.ip)),
+    })
   const staffRole = restrict('owner', 'admin')
   const shops = db.collection('restaurants')
   const find = async (slug) => (slug ? shops.findOne({ slug: String(slug).toLowerCase() }) : null)
@@ -76,11 +82,11 @@ export function aiRoutes(db, cfg, adapters) {
     await db.collection('documents').deleteOne({ _id: docId })
     res.sendStatus(204)
   })
-  r.post('/confirm', limit(10), async (req, res) =>
+  r.post('/confirm', restrict('customer', 'owner', 'admin'), limit(10), async (req, res) =>
     res.json(await confirmTicket(db, req.user, req.body)),
   )
   const scope = (req) => ({ userId: req.user._id, role: req.user.role, expiresAt: { $gt: new Date() } })
-  r.get('/conversations', async (req, res) => {
+  r.get('/conversations', restrict('customer', 'owner', 'admin'), async (req, res) => {
     const list = await turns
       .aggregate([
         { $match: scope(req) },
@@ -98,7 +104,7 @@ export function aiRoutes(db, cfg, adapters) {
       .toArray()
     res.json(list)
   })
-  r.get('/conversations/:id', async (req, res) => {
+  r.get('/conversations/:id', restrict('customer', 'owner', 'admin'), async (req, res) => {
     const conversationId = z.string().uuid().parse(req.params.id)
     const history = await turns
       .find({ ...scope(req), conversationId })
@@ -108,16 +114,27 @@ export function aiRoutes(db, cfg, adapters) {
     res.json(history.reverse().map(publicTurn))
   })
   r.post('/chat', limit(15), async (req, res) => {
-    const { message, page, slug, conversationId = randomUUID() } = chat.parse(req.body)
+    if (!req.user && !req.guestSession) fail(401, 'Start a guest session or sign in to use Restro AI.')
+    const guest = !req.user
+    const { message, page, slug, tableId, conversationId = randomUUID() } = chat.parse(req.body)
+    if (guest && (!slug || !tableId)) fail(400, 'Open this restaurant’s table QR menu to use Restro AI.')
     const shop = await find(slug)
     // A shop that is not public yet may only be questioned by its owner.
     if (slug && (!shop || (!isManager(req.user, shop) && ['unpaid', 'suspended'].includes(planStatus(shop)))))
       fail(404, 'Restaurant not found.')
-    const history = await turns
-      .find({ ...scope(req), conversationId }, { projection: { message: 1, answer: 1 } })
-      .sort({ createdAt: -1 })
-      .limit(6)
-      .toArray()
+    if (guest && !shop.tables?.some((table) => table.id === tableId)) fail(404, 'Restaurant table not found.')
+    const user = req.user || { _id: `guest:${req.guestSession.id}`, role: 'customer' }
+    const history = guest
+      ? await turns
+          .find({ guestSessionId: req.guestSession.id, restaurantId: shop._id, conversationId }, { projection: { message: 1, answer: 1 } })
+          .sort({ createdAt: -1 })
+          .limit(6)
+          .toArray()
+      : await turns
+          .find({ ...scope(req), conversationId }, { projection: { message: 1, answer: 1 } })
+          .sort({ createdAt: -1 })
+          .limit(6)
+          .toArray()
     const controller = new AbortController()
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(90000)])
     res.on('close', () => controller.abort())
@@ -133,7 +150,19 @@ export function aiRoutes(db, cfg, adapters) {
     const heartbeat = setInterval(() => res.write(': ping\n\n'), 12000)
     try {
       send('session', { conversationId })
-      const ctx = { db, cfg, user: req.user, message, page, shop, history: history.reverse(), send, signal }
+      const ctx = {
+        db,
+        cfg,
+        user,
+        guestSessionId: req.guestSession?.id,
+        tableId,
+        message,
+        page,
+        shop,
+        history: history.reverse(),
+        send,
+        signal,
+      }
       // Built-in assistant by default (no API key); the OpenAI agent only when asked for.
       const response = usesModel(cfg, adapters) ? await runAgent({ ...ctx, ...services }) : await runLocal(ctx)
       signal.throwIfAborted()
@@ -142,8 +171,10 @@ export function aiRoutes(db, cfg, adapters) {
         _id: randomUUID(),
         message,
         conversationId,
-        userId: req.user._id,
-        role: req.user.role,
+        ...(guest
+          ? { guestSessionId: req.guestSession.id, restaurantId: shop._id }
+          : { userId: req.user._id }),
+        role: user.role,
         createdAt: new Date(),
         expiresAt: new Date(Date.now() + cfg.CHAT_RETENTION_DAYS * 86400000),
       }

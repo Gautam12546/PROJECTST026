@@ -25,6 +25,7 @@ function Hero({ r, reviews }) {
       <div className="relative max-w-7xl mx-auto px-4 md:px-8 pt-8 pb-20 lg:pt-14 lg:pb-28 grid gap-12 lg:grid-cols-[1.02fr_1fr] lg:items-center">
         <div className="animate-slide-up">
           <p className="eyebrow">{r.cuisine}</p>
+          {r.logo && <img src={r.logo} alt="" className="w-16 h-16 rounded-full object-cover border border-restro-gold/60 mb-4" />}
           <h1 className="font-display text-display-xl mt-5 break-words">{r.name}</h1>
           {r.tagline && <p className="font-display italic text-heading-lg text-restro-gold mt-4">{r.tagline}</p>}
           <p className="text-body-lg text-restro-text-secondary mt-6 max-w-lg">{r.about}</p>

@@ -10,6 +10,8 @@ import { expired } from '@services/api'
 import { useLive } from '@features/live'
 import Assistant from '@features/ai/Assistant'
 import AssistantPage from './pages/AssistantPage'
+import GuestHelp from './pages/customer/GuestHelp'
+import { getGuestDiningContext, isGuestDiningPathAllowed } from '@features/guestDining'
 
 // Public pages
 const Landing = lazy(() => import('./pages/Landing'))
@@ -18,6 +20,7 @@ const Register = lazy(() => import('./pages/auth/Register'))
 const ForgotPassword = lazy(() => import('./pages/auth/ForgotPassword'))
 const ResetPassword = lazy(() => import('./pages/auth/ResetPassword'))
 const VerifyEmail = lazy(() => import('./pages/auth/VerifyEmail'))
+const AcceptStaffInvite = lazy(() => import('./pages/auth/AcceptStaffInvite'))
 const Directory = lazy(() => import('./pages/shop/Directory'))
 const ShopScope = lazy(() => import('./pages/shop/ShopScope'))
 const Storefront = lazy(() => import('./pages/Storefront'))
@@ -84,18 +87,22 @@ function ScrollManager() {
 function App() {
   const { pathname } = useLocation()
 
-  const { user, loading, offline } = useAuth()
-  const identity = user?.id || user?.email || 'visitor'
+  const { user, guestSession, loading, offline } = useAuth()
+  const identity = user?.id || user?.email || (guestSession ? `guest:${guestSession.id}` : 'visitor')
   const { ready, error, identity: active, slug, shops, sseConnected } = useLive()
   const managesSlug = Boolean(
-    user && slug && (user.role === 'admin' || (user.role === 'owner' && shops.some((s) => s.slug === slug))),
+    user &&
+      slug &&
+      (user.role === 'admin' ||
+        (user.role === 'owner' && shops.some((s) => s.slug === slug)) ||
+        (user.role === 'staff' && user.staffActive !== false && shops.some((s) => s.slug === slug))),
   )
   useEffect(() => {
     if (DEMO_MODE || loading || offline) return
     useLive.getState().start(identity)
   }, [identity, loading, offline])
   useEffect(() => {
-    if (DEMO_MODE || loading || offline || !ready || !user || typeof EventSource === 'undefined') {
+    if (DEMO_MODE || loading || offline || !ready || (!user && !guestSession) || typeof EventSource === 'undefined') {
       useLive.getState().setSseConnected(false)
       return
     }
@@ -128,7 +135,7 @@ function App() {
       useLive.getState().setSseConnected(false)
       source.close()
     }
-  }, [identity, loading, offline, ready, user, managesSlug, slug])
+  }, [identity, loading, offline, ready, user, guestSession, managesSlug, slug])
   useEffect(() => {
     if (DEMO_MODE || loading || offline) return
     const intervalMs = sseConnected ? 60000 : 15000
@@ -155,6 +162,9 @@ function App() {
       </main>
     )
   if (loading || (!DEMO_MODE && (!ready || active !== identity))) return <Skeleton />
+  const guestDining = !user && guestSession && getGuestDiningContext()
+  if (guestDining && !isGuestDiningPathAllowed(pathname))
+    return <Navigate to={`/r/${guestDining.slug}/table/${guestDining.tableId}`} replace />
   return (
     <>
       {error && (
@@ -191,14 +201,18 @@ function App() {
             <Route path="/forgot-password" element={<ForgotPassword />} />
             <Route path="/reset-password/:token" element={<ResetPassword />} />
             <Route path="/verify-email/:token" element={<VerifyEmail />} />
+            <Route path="/staff/accept/:token" element={<AcceptStaffInvite />} />
 
-            {/* Protected customer routes */}
-            <Route element={<Layout role="customer" />}>
-              <Route path="/customer/dashboard" element={<CustomerDashboard />} />
+            {/* Guest checkout and tracking; account-only pages stay protected. */}
+            <Route element={<Layout role="customer" guestAllowed />}>
               <Route path="/customer/orders" element={<CustomerOrders />} />
               <Route path="/customer/orders/:orderId" element={<CustomerOrderDetail />} />
               <Route path="/customer/cart" element={<CustomerCart />} />
               <Route path="/customer/checkout" element={<CustomerCheckout />} />
+              <Route path="/customer/help" element={<GuestHelp />} />
+            </Route>
+            <Route element={<Layout role="customer" />}>
+              <Route path="/customer/dashboard" element={<CustomerDashboard />} />
               <Route path="/customer/profile" element={<CustomerProfile />} />
             </Route>
 

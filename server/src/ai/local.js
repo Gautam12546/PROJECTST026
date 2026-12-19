@@ -17,8 +17,8 @@ const STATUS_TEXT = {
   served: 'served',
   cancelled: 'cancelled',
 }
-const ROUTES = (shop) => ({
-  menu: shop ? `/r/${shop.slug}/menu` : null,
+const ROUTES = (shop, guestSessionId, tableId) => ({
+  menu: shop ? (guestSessionId ? `/r/${shop.slug}/table/${tableId}` : `/r/${shop.slug}/menu`) : null,
   orders: '/customer/orders',
   cart: '/customer/cart',
   profile: '/customer/profile',
@@ -136,7 +136,7 @@ const describeFilters = (q) =>
 const dishes = (n) => `${n} dish${n === 1 ? '' : 'es'}`
 
 // ---------- answers ----------
-export async function runLocal({ db, user, message, page, send, signal, shop = null, history = [] }) {
+export async function runLocal({ db, user, guestSessionId, tableId, message, page, send, signal, shop = null, history = [] }) {
   const state = { sources: [], action: null }
   const m = message.toLowerCase().replace(/[’']/g, "'").replace(/\s+/g, ' ').trim()
   const manager = Boolean(shop) && isManager(user, shop)
@@ -147,7 +147,7 @@ export async function runLocal({ db, user, message, page, send, signal, shop = n
     return s.id
   }
   const nav = (dest) => {
-    const route = ROUTES(shop)[dest]
+    const route = ROUTES(shop, guestSessionId, tableId)[dest]
     state.action = { kind: 'navigate', route, label: 'Open ' + (dest === 'restaurants' ? 'restaurants' : dest) }
   }
   const out = async (answer) => {
@@ -164,6 +164,7 @@ export async function runLocal({ db, user, message, page, send, signal, shop = n
 
   // 1. Support ticket: drafted only, sent after the person confirms.
   if (has(m, /\b(ticket|complain(?:t)?|report (?:a |an )?(?:problem|issue|bug)|raise (?:an )?issue|contact support|talk to (?:a )?(?:human|person)|speak to (?:a )?(?:human|person|manager))\b/)) {
+    if (guestSessionId) return out('Please ask the restaurant team for help with this issue.')
     state.action = { kind: 'supportTicket', id: randomUUID(), summary: message.trim().slice(0, 500), expiresAt: new Date(Date.now() + 10 * 60000) }
     return out('I have drafted a support ticket from your message. Review it below. It is only sent if you confirm.')
   }
@@ -184,11 +185,13 @@ export async function runLocal({ db, user, message, page, send, signal, shop = n
       : null
     if (dest) {
       if ((STAFF_PAGES.includes(dest) && !staff) || (dest === 'admin' && user.role !== 'admin')) return out('That page is only available to the restaurant owner.')
+      if (guestSessionId && !['menu', 'cart', 'orders', 'restaurants'].includes(dest))
+        return out('I can help with this restaurant’s menu, your cart, and your orders.')
       if (dest === 'menu' && !shop) {
         nav('restaurants')
         return out('Open a restaurant first, then I can take you to its menu. Use the link below to see the restaurants.')
       }
-      nav(dest)
+      nav(guestSessionId && dest === 'restaurants' ? 'menu' : dest)
       return out('Use the link below to open that page.')
     }
   }
@@ -211,7 +214,7 @@ export async function runLocal({ db, user, message, page, send, signal, shop = n
   // 5. The person's own orders.
   const orderId = message.match(/#?\b(ord-[\w-]+|[a-f0-9-]{36})\b/i)?.[1]
   if (has(m, /\b(my (?:last |latest |recent |current |previous |past )?orders?|last order|latest order|recent orders?|order status|status of|where is my|track|order history|past orders?)\b/) || orderId) {
-    return out(await myOrders(db, user, shop, add, orderId))
+    return out(await myOrders(db, user, shop, add, orderId, guestSessionId))
   }
 
   // 6. Built-in help for owners about using the platform.
@@ -431,8 +434,10 @@ async function kitchenSummary(db, shop, add, numbersOnly) {
   )
 }
 
-async function myOrders(db, user, shop, add, orderId) {
-  const where = { userId: user._id, ...(shop ? { restaurantId: shop._id } : {}) }
+async function myOrders(db, user, shop, add, orderId, guestSessionId) {
+  const where = guestSessionId
+    ? { guestSessionId, ...(shop ? { restaurantId: shop._id } : {}) }
+    : { userId: user._id, ...(shop ? { restaurantId: shop._id } : {}) }
   if (orderId) where.id = orderId
   const orders = await db
     .collection('orders')

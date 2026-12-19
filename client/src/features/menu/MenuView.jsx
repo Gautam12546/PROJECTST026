@@ -6,6 +6,7 @@ import AskMenu from './AskMenu'
 import TableServices from './TableServices'
 import { useRestaurant, cartLines } from '@features/store'
 import { inr, longDate } from '@utils/format'
+import { getGuestDiningContext } from '@features/guestDining'
 
 const FILTERS = ['vegetarian', 'vegan', 'jain', 'gluten-free', 'spicy']
 
@@ -73,6 +74,7 @@ export function MenuBrowser({ limit, showFilters = false, id = 'menu' }) {
   const { menu, cart, categories, setOrderType, restaurant } = useRestaurant()
   const [category, setCategory] = useState('All')
   const [filters, setFilters] = useState([])
+  const [foodType, setFoodType] = useState('all')
   const [search, setSearch] = useState('')
 
   const tabs = useMemo(() => {
@@ -84,6 +86,11 @@ export function MenuBrowser({ limit, showFilters = false, id = 'menu' }) {
   const visible = menu
     .filter((m) => category === 'All' || m.category === category)
     .filter((m) => filters.every((f) => m.tags.includes(f)))
+    .filter((m) => {
+      if (foodType === 'all') return true
+      const vegetarian = m.tags.some((tag) => ['vegetarian', 'vegan', 'jain'].includes(tag.toLowerCase()))
+      return foodType === 'veg' ? vegetarian : !vegetarian
+    })
     .filter((m) => `${m.name} ${m.desc}`.toLowerCase().includes(search.trim().toLowerCase()))
   const shown = limit ? visible.slice(0, limit) : visible
   const toggle = (f) => setFilters((cur) => (cur.includes(f) ? cur.filter((x) => x !== f) : [...cur, f]))
@@ -135,12 +142,21 @@ export function MenuBrowser({ limit, showFilters = false, id = 'menu' }) {
           )}
         </div>
         {showFilters && (
-          <div className="flex flex-wrap gap-2" role="group" aria-label="Dietary filters">
+          <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap gap-2" role="group" aria-label="Food type">
+              {[['all', 'All food'], ['veg', 'Veg'], ['nonveg', 'Non-veg']].map(([value, label]) => (
+                <button key={value} onClick={() => setFoodType(value)} aria-pressed={foodType === value} className={`chip ${foodType === value ? 'chip-on' : ''}`}>
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div className="flex flex-wrap gap-2" role="group" aria-label="Dietary filters">
             {FILTERS.map((f) => (
               <button key={f} onClick={() => toggle(f)} aria-pressed={filters.includes(f)} className={`chip capitalize ${filters.includes(f) ? 'chip-on' : ''}`}>
                 {f}
               </button>
             ))}
+            </div>
           </div>
         )}
       </div>
@@ -151,7 +167,7 @@ export function MenuBrowser({ limit, showFilters = false, id = 'menu' }) {
             {menu.length ? 'No dishes match these filters.' : 'The menu is being prepared. Please check back soon.'}
           </p>
           {menu.length > 0 && (
-            <button className="btn-secondary btn-sm" onClick={() => { setFilters([]); setSearch(''); setCategory('All') }}>
+            <button className="btn-secondary btn-sm" onClick={() => { setFilters([]); setFoodType('all'); setSearch(''); setCategory('All') }}>
               Clear filters
             </button>
           )}
@@ -185,9 +201,10 @@ export function CartBar() {
   const lines = cartLines(cart, menu)
   const total = lines.reduce((s, l) => s + l.price * l.qty, 0)
   const count = lines.reduce((s, l) => s + l.qty, 0)
+  const guestDining = getGuestDiningContext()
   if (!count) return null
   return (
-    <div className="fixed bottom-4 inset-x-4 z-30 flex justify-center pointer-events-none">
+    <div className={`fixed ${guestDining ? 'bottom-20 md:bottom-4' : 'bottom-4'} inset-x-4 z-30 flex justify-center pointer-events-none`}>
       <Link to="/customer/cart" className="btn-primary pointer-events-auto w-full max-w-md justify-between shadow-gold">
         <span>View cart, {count} {count === 1 ? 'item' : 'items'}</span>
         <span className="font-mono">{inr(total)}</span>

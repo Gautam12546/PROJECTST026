@@ -73,7 +73,7 @@ export function createHub() {
     client.expiryTimer.unref?.()
   }
 
-  function subscribe(req, res, { userId, sessionHash = null, sessionExpiresAt = null, shopId = null }) {
+  function subscribe(req, res, { userId, sessionHash = null, sessionExpiresAt = null, shopId = null, shopEvents = null }) {
     if ((byUser.get(userId)?.size || 0) >= MAX_CONNECTIONS_PER_USER) return false
     if (sessionExpiresAt && Date.now() >= sessionExpiresAt) return false
 
@@ -90,6 +90,7 @@ export function createHub() {
       userId,
       sessionHash,
       sessionExpiresAt,
+      shopEvents: shopEvents ? new Set(shopEvents) : null,
       channels: new Set(),
       closed: false,
       heartbeat: null,
@@ -139,13 +140,21 @@ export function createHub() {
   function emit(channel, event, payload) {
     const list = channels.get(channel)
     if (!list) return
-    for (const client of [...list]) write(client, event, payload)
+    for (const client of [...list]) {
+      if (client.shopEvents && !client.shopEvents.has(event)) continue
+      write(client, event, payload)
+    }
   }
 
   function emitOrder(order, type = 'updated') {
     if (!order) return
-    if (order.userId) {
-      emit(`user:${order.userId}`, 'order', {
+    const viewerChannel = order.userId
+      ? `user:${order.userId}`
+      : order.guestSessionId
+        ? `user:guest:${order.guestSessionId}`
+        : null
+    if (viewerChannel) {
+      emit(viewerChannel, 'order', {
         type,
         order: {
           id: order.id,

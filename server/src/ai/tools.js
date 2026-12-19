@@ -6,8 +6,8 @@ import { retrieve } from '../knowledge/retrieve.js'
 import { isManager } from '../tenant.js'
 
 const staffOnly = ['analytics', 'kitchen', 'billing']
-const paths = (shop) => ({
-  menu: shop ? `/r/${shop.slug}/menu` : '/',
+const paths = (shop, guestSessionId, tableId) => ({
+  menu: shop ? (guestSessionId ? `/r/${shop.slug}/table/${tableId}` : `/r/${shop.slug}/menu`) : '/',
   orders: '/customer/orders',
   cart: '/customer/cart',
   profile: '/customer/profile',
@@ -34,7 +34,7 @@ export const schemas = {
     })
     .strict(),
 }
-export async function lookup(db, user, input, shop = null) {
+export async function lookup(db, user, input, shop = null, guestSessionId = null) {
   const { resource, search, orderId } = schemas.queryAppDatabase.parse(input)
   if (resource === 'restaurant') {
     if (!shop) return []
@@ -64,7 +64,9 @@ export async function lookup(db, user, input, shop = null) {
   const where =
     resource === 'kitchen'
       ? { restaurantId: shop._id, status: { $in: ['placed', 'preparing', 'ready'] } }
-      : { userId: user._id, ...(shop ? { restaurantId: shop._id } : {}) }
+      : guestSessionId
+        ? { guestSessionId, ...(shop ? { restaurantId: shop._id } : {}) }
+        : { userId: user._id, ...(shop ? { restaurantId: shop._id } : {}) }
   if (orderId) where.id = orderId
   return db
     .collection('orders')
@@ -85,7 +87,7 @@ export async function lookup(db, user, input, shop = null) {
     .limit(8)
     .toArray()
 }
-export function createTools({ db, cfg, user, embed, send, state, shop = null }) {
+export function createTools({ db, cfg, user, guestSessionId, tableId, embed, send, state, shop = null }) {
   const add = (title, text, extra = {}) => {
     const source = { id: state.sources.length + 1, title, excerpt: text.slice(0, 2600), ...extra }
     state.sources.push(source)
@@ -132,7 +134,7 @@ export function createTools({ db, cfg, user, embed, send, state, shop = null }) 
       'Read menu prices in INR, restaurant information, the signed-in user’s orders or staff kitchen queue. For the full available menu set search to null. Use null for unknown orderId.',
       'Checking records…',
       async (args) => {
-        const rows = await lookup(db, user, args, shop)
+        const rows = await lookup(db, user, args, shop, guestSessionId)
         if (!rows.length) return []
         const title = {
           myOrders: 'My orders',
@@ -155,6 +157,8 @@ export function createTools({ db, cfg, user, embed, send, state, shop = null }) 
       async ({ action, destination, summary }) => {
         if (state.action) return { status: 'Only one action per turn.' }
         if (action === 'navigate') {
+          if (guestSessionId && (!['menu', 'cart', 'orders'].includes(destination) || !shop))
+            return { status: 'Unavailable' }
           if (
             !destination ||
             (staffOnly.includes(destination) && user.role === 'customer') ||
@@ -162,8 +166,9 @@ export function createTools({ db, cfg, user, embed, send, state, shop = null }) 
             (destination === 'admin' && user.role !== 'admin')
           )
             return { status: 'Unavailable' }
-          state.action = { kind: 'navigate', route: paths(shop)[destination], label: 'Open ' + destination }
+          state.action = { kind: 'navigate', route: paths(shop, guestSessionId, tableId)[destination], label: 'Open ' + destination }
         } else {
+          if (guestSessionId) return { status: 'Unavailable' }
           if (!summary) return { status: 'Missing details' }
           state.action = {
             kind: 'supportTicket',

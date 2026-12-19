@@ -40,9 +40,9 @@ If evidence does not directly answer the question, say you couldn't find that in
 Do not infer allergen safety or medical suitability from tags. Never claim to have submitted a ticket or performed a write.
 Use plain Markdown, including a table for comparisons. Do not embed images, HTML or URLs. No hidden reasoning.`
 
-export async function runAgent({ db, cfg, user, model, embed, history, message, page, send, signal, shop = null }) {
+export async function runAgent({ db, cfg, user, guestSessionId, tableId, model, embed, history, message, page, send, signal, shop = null }) {
   const state = { calls: 0, sources: [], action: null }
-  const tools = createTools({ db, cfg, user, embed, send, state, shop })
+  const tools = createTools({ db, cfg, user, guestSessionId, tableId, embed, send, state, shop })
   send('status', { message: 'Thinking…' })
   // Reserve one of five model steps for the grounded, streamed answer.
   const plan = await generateText({

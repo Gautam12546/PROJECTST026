@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import toast from 'react-hot-toast'
 import api from '@services/api'
+import { saveGuestTrackingToken } from './guestOrders'
 
 const CONTEXT_KEY = 'restro:context'
 const freshCart = (slug = null) => ({ slug, type: 'dine-in', tableId: null, items: {} })
@@ -126,19 +127,43 @@ export const useLive = create((set, get) => {
       set({ cart: next })
       remember(get().slug, next)
     },
-    async placeOrder({ type = 'dine-in', tableId, note, payment }) {
+    async placeOrder({ type = 'dine-in', tableId, note, payment, customerName, customerPhone }) {
       const items = Object.entries(get().cart.items)
         .filter(([id]) => get().menu.some((m) => m.id === id && m.available))
         .map(([id, qty]) => ({ id, qty }))
-      const body = { type, note, payment, items, ...(type === 'dine-in' ? { tableId } : {}) }
+      const body = {
+        type,
+        note,
+        payment,
+        items,
+        ...(type === 'dine-in' ? { tableId } : {}),
+        ...(customerName ? { customerName } : {}),
+        ...(customerPhone ? { customerPhone } : {}),
+      }
       const order = await mutate('post', '/orders', body)
       if (order) {
+        if (order.trackingToken && !saveGuestTrackingToken(order.id, order.trackingToken))
+          toast.error('Order placed, but browser storage is unavailable. Keep this page open to track it.')
         set({ cart: freshCart(get().slug) })
         remember(get().slug, get().cart)
       }
       return order
     },
     setStatus: (id, status) => mutate('patch', '/orders/' + id, { status }),
+    async updateGuestOrderStatus(slug, id, status, trackingToken) {
+      try {
+        await api.patch(
+          `/restaurants/${slug}/orders/${id}`,
+          { status },
+          { headers: { 'X-Order-Tracking-Token': trackingToken } },
+        )
+        await refresh()
+        return true
+      } catch (e) {
+        toast.error(e.message)
+        return false
+      }
+    },
     rateOrder(id, rating, review) {
       // A guest can rate an order at a restaurant other than the one on screen.
       const slug = get().orders.find((o) => o.id === id)?.restaurantSlug || get().slug

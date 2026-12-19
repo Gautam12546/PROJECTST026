@@ -5,9 +5,17 @@ import { DEMO_MODE } from '@services/config'
 import { useAuth } from '@contexts/AuthContext'
 import { useRestaurant } from './store'
 import { planStatus } from '@utils/plan'
+import { getGuestDiningContext } from './guestDining'
 
 /** Where "order food" should lead: the restaurant on screen, or the directory when none is chosen. */
-export const useMenuPath = () => useRestaurant((s) => (s.restaurant.slug ? `/r/${s.restaurant.slug}/menu` : '/restaurants'))
+export const useMenuPath = () =>
+  useRestaurant((s) => {
+    if (!s.restaurant.slug) return '/restaurants'
+    const guestDining = getGuestDiningContext()
+    return guestDining?.slug === s.restaurant.slug
+      ? `/r/${guestDining.slug}/table/${guestDining.tableId}`
+      : `/r/${s.restaurant.slug}/menu`
+  })
 
 export const DEMO_PLAN = { priceInr: 99, periodDays: 30, mode: 'mock' }
 
@@ -134,7 +142,7 @@ export async function payForPlan(slug, { name, email } = {}) {
  * Pay for a guest order. The money goes to the restaurant that took the order: the server opens the
  * payment with that restaurant's own Razorpay keys. Resolves true once the payment is confirmed.
  */
-export async function payForOrder(order, { name, email } = {}) {
+export async function payForOrder(order, { name, email } = {}, trackingToken) {
   const store = useRestaurant.getState()
   if (DEMO_MODE) {
     store.payOrder(order.id)
@@ -143,13 +151,14 @@ export async function payForOrder(order, { name, email } = {}) {
   }
   try {
     const base = `/restaurants/${order.restaurantSlug}/orders/${order.id}`
-    const { data: checkout } = await api.post(`${base}/pay`, {})
+    const config = trackingToken ? { headers: { 'X-Order-Tracking-Token': trackingToken } } : {}
+    const { data: checkout } = await api.post(`${base}/pay`, {}, config)
     const paid = await openCheckout({ ...checkout, name: order.restaurantName || 'Restaurant', description: `Order at ${order.restaurantName || 'the restaurant'}`, prefill: { name, email } })
     if (!paid) {
       toast('Payment not completed. You can pay from the order page.')
       return false
     }
-    await api.post(`${base}/pay/verify`, paid)
+    await api.post(`${base}/pay/verify`, paid, config)
     await store.refresh()
     toast.success('Payment received. Your order is with the kitchen.')
     return true
