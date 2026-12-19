@@ -5,6 +5,8 @@ import { z } from 'zod'
 import { id, clean, fail, restrict } from './config.js'
 import { ARTS, DEFAULT_CATEGORIES, LOOK, LOOK_FALLBACK, defaultTables } from './data/seed.js'
 import { startCheckout } from './payments.js'
+import { DEFAULT_LOW_STOCK_THRESHOLD, DEFAULT_TIMEZONE, getDashboardStats, isValidTimezone } from './dashboard.js'
+import { expirePendingOrders, reserveOrderStock, restoreOrderStock } from './stock.js'
 import { isManager, manage, planStatus, shapeShop, shopLoader, slugSchema, slugify } from './tenant.js'
 
 const hex = z.string().regex(/^#[\da-fA-F]{6}$/)
@@ -25,6 +27,7 @@ const item = z
     available: z.boolean().default(true),
     tags: z.array(clean(30)).max(12).default([]),
     prep: z.number().int().min(0).max(600).default(15),
+    stock: z.number().int().min(0).max(100000).nullable().optional(),
     art: z.enum(ARTS).optional(),
     colors: z.array(hex).length(3).optional(),
     image: image.default(''),
@@ -55,6 +58,8 @@ const info = z.object({
   wifiName: z.string().trim().max(64).optional(),
   wifiPassword: z.string().trim().max(64).optional(),
   clearWifiPassword: z.boolean().optional(),
+  timezone: z.string().trim().min(1).max(64).refine(isValidTimezone, 'Choose a valid timezone.').optional(),
+  lowStockThreshold: z.number().int().min(0).max(1000).optional(),
 })
 const created = info
   .extend({
@@ -148,6 +153,8 @@ export function restaurant(db, cfg, adapters = {}) {
         ownerId: req.user._id,
         ...rest,
         categories: rest.categories || DEFAULT_CATEGORIES,
+        timezone: rest.timezone || DEFAULT_TIMEZONE,
+        lowStockThreshold: rest.lowStockThreshold ?? DEFAULT_LOW_STOCK_THRESHOLD,
         tables: defaultTables(tables),
         plan: { paidUntil: null },
         suspended: false,
@@ -172,6 +179,7 @@ export function restaurant(db, cfg, adapters = {}) {
   r.get('/me/overview', async (req, res) => {
     const u = req.user
     if (!u) return res.json({ viewer: null, shops: [], orders: [], accounts: [], tickets: [], restaurants: [] })
+    await expirePendingOrders(db, adapters.hub)
     const admin = u.role === 'admin'
     const [mine, myOrders, accounts, tickets, everyShop] = await Promise.all([
       u.role === 'customer' ? [] : shops.find(admin ? {} : { ownerId: u._id }).sort({ createdAt: 1 }).limit(100).toArray(),
@@ -205,7 +213,10 @@ export function restaurant(db, cfg, adapters = {}) {
   one.get('/state', publicLimit(180), async (req, res) => {
     const { shop, user } = req
     const manager = isManager(user, shop)
-    if (manager) await pruneService()
+    if (manager) {
+      await pruneService()
+      await expirePendingOrders(db, adapters.hub, Date.now(), shop._id)
+    }
     const [items, records, team, requests] = await Promise.all([
       menu.find({ restaurantId: shop._id }, noId).limit(MAX_DISHES).toArray(),
       manager ? orders.find({ restaurantId: shop._id, status: { $ne: 'pending_payment' } }, noId).sort({ createdAt: -1 }).limit(500).toArray() : [],
@@ -335,6 +346,13 @@ export function restaurant(db, cfg, adapters = {}) {
     res.sendStatus(204)
   })
 
+  // Manager-only aggregated dashboard stats (uses restaurant's timezone, never loads all orders).
+  one.get('/dashboard', manage, async (req, res) => {
+    const { days } = z.object({ days: z.coerce.number().int().min(1).max(30).default(7) }).parse(req.query)
+    await expirePendingOrders(db, adapters.hub, Date.now(), req.shop._id)
+    res.json(await getDashboardStats(db, req.shop, { days }))
+  })
+
   one.post('/orders', restrict(), async (req, res) => {
     const { shop } = req
     if (planStatus(shop) !== 'active') fail(403, 'This restaurant is not taking orders right now.')
@@ -345,10 +363,11 @@ export function restaurant(db, cfg, adapters = {}) {
     // Merge repeated lines so a dish listed twice is priced once.
     const wanted = new Map()
     for (const line of input.items) wanted.set(line.id, Math.min(20, (wanted.get(line.id) || 0) + line.qty))
-    const dishes = await menu.find({ restaurantId: shop._id, id: { $in: [...wanted.keys()] }, available: true }).toArray()
-    if (dishes.length !== wanted.size) fail(409, 'A dish is unavailable. Check your cart.')
+    await expirePendingOrders(db, adapters.hub, Date.now(), shop._id)
+    const reservation = await reserveOrderStock(db, shop._id, wanted.entries())
+    if (!reservation.ok) fail(409, reservation.message)
     const lines = [...wanted].map(([id, qty]) => {
-      const { name, price } = dishes.find((m) => m.id === id)
+      const { name, price } = reservation.byId.get(id)
       return { id, qty, name, price }
     })
     const order = {
@@ -359,6 +378,7 @@ export function restaurant(db, cfg, adapters = {}) {
       restaurantSlug: shop.slug,
       restaurantName: shop.name,
       items: lines,
+      stockReserved: reservation.reserved,
       userId: req.user._id,
       customerId: req.user.email,
       customerName: req.user.name,
@@ -368,17 +388,18 @@ export function restaurant(db, cfg, adapters = {}) {
       ...(input.payment === 'online' ? { paymentStatus: 'unpaid' } : {}),
       total: lines.reduce((n, l) => n + l.qty * l.price, 0),
     }
-    await orders.insertOne(order)
-    if (input.payment !== 'online') {
-      adapters.hub?.emitOrder(order, 'created')
-      return res.status(201).json({ id: order.id })
-    }
     try {
+      await orders.insertOne(order)
+      if (input.payment !== 'online') {
+        adapters.hub?.emitOrder(order, 'created')
+        return res.status(201).json({ id: order.id })
+      }
       const payment = await startCheckout(db, cfg, adapters, shop, order)
       adapters.hub?.emitOrder(order, 'created')
       res.status(201).json({ id: order.id, payment })
     } catch (e) {
-      await orders.deleteOne({ id: order.id })
+      await orders.deleteOne({ id: order.id }).catch(() => {})
+      await restoreOrderStock(db, shop._id, reservation.reserved)
       throw e
     }
   })
@@ -404,6 +425,7 @@ export function restaurant(db, cfg, adapters = {}) {
     const result = await orders.findOneAndUpdate(match, { $set: change }, { returnDocument: 'after' })
     const updated = result?.value ?? result
     if (!updated) fail(409, 'Order unavailable or already updated.')
+    if (change.status === 'cancelled') await restoreOrderStock(db, req.shop._id, updated.stockReserved)
     adapters.hub?.emitOrder(updated, 'updated')
     res.sendStatus(204)
   })
@@ -434,18 +456,28 @@ export function restaurant(db, cfg, adapters = {}) {
     if (!(req.shop.categories || DEFAULT_CATEGORIES).includes(dish.category)) fail(400, 'Choose one of your menu categories.')
     if ((await menu.countDocuments({ restaurantId: req.shop._id })) >= MAX_DISHES) fail(409, 'Menu is full.')
     const [art, colors] = LOOK[dish.category] || LOOK_FALLBACK
-    await menu.insertOne({ art, colors, ...dish, id: randomUUID(), restaurantId: req.shop._id })
+    const doc = { art, colors, ...dish, id: randomUUID(), restaurantId: req.shop._id }
+    if (doc.stock === 0) doc.available = false
+    if (doc.stock === null || doc.stock === undefined) delete doc.stock
+    await menu.insertOne(doc)
     res.sendStatus(201)
   })
   one.patch('/menu/:id', manage, async (req, res) => {
     const patch = item
-      .pick({ name: true, category: true, price: true, available: true, desc: true, image: true, tags: true, prep: true })
+      .pick({ name: true, category: true, price: true, available: true, desc: true, image: true, tags: true, prep: true, stock: true })
       .partial()
       .parse(req.body)
     if (!Object.keys(patch).length) fail(400, 'Nothing to change.')
     if (patch.category && !(req.shop.categories || DEFAULT_CATEGORIES).includes(patch.category))
       fail(400, 'Choose one of your menu categories.')
-    const hit = await menu.updateOne({ id: id.parse(req.params.id), restaurantId: req.shop._id }, { $set: patch })
+    if (patch.stock === 0) patch.available = false
+    const update = {}
+    if (patch.stock === null) {
+      delete patch.stock
+      update.$unset = { stock: '' }
+    }
+    if (Object.keys(patch).length) update.$set = patch
+    const hit = await menu.updateOne({ id: id.parse(req.params.id), restaurantId: req.shop._id }, update)
     if (!hit.matchedCount) fail(404, 'Dish not found.')
     res.sendStatus(204)
   })

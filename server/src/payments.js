@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { id, fail, restrict } from './config.js'
 import { gatewayFor, checkoutSignatureOk, hmac, safeEqual } from './billing.js'
 import { seal, unseal } from './secrets.js'
+import { expirePendingOrders } from './stock.js'
 import { manage, shopLoader } from './tenant.js'
 
 /**
@@ -113,6 +114,7 @@ export function paymentsRouter(db, cfg, adapters = {}) {
 
   // Guest: start (or restart) payment for their own unpaid online order.
   const mine = async (req) => {
+    await expirePendingOrders(db, adapters.hub, Date.now(), req.shop._id)
     const order = await orders.findOne({ id: id.parse(req.params.id), restaurantId: req.shop._id, userId: req.user._id })
     if (!order) fail(404, 'Order not found.')
     return order

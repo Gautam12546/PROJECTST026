@@ -19,7 +19,7 @@ const remember = (slug, cart) => {
   }
 }
 // Everything that belongs to one restaurant. Reset whenever the restaurant changes.
-const emptyShop = () => ({ restaurant: {}, menu: [], staff: [], tables: [], categories: [], shopOrders: [], serviceRequests: [], shopLoaded: false, notFound: false })
+const emptyShop = () => ({ restaurant: {}, menu: [], staff: [], tables: [], categories: [], shopOrders: [], serviceRequests: [], dashboard: null, shopLoaded: false, notFound: false })
 const emptyAccount = () => ({ orders: [], shops: [], restaurants: [], accounts: [], tickets: [] })
 
 let generation = 0,
@@ -172,6 +172,18 @@ export const useLive = create((set, get) => {
       }
     },
     resolveService: (id) => mutate('patch', '/table-service/' + id, { status: 'done' }),
+    async fetchDashboard(days = 7) {
+      const slug = get().slug
+      if (!slug) return null
+      try {
+        const res = await api.get(`/restaurants/${slug}/dashboard`, { params: { days } })
+        if (get().slug === slug) set({ dashboard: res.data })
+        return res.data
+      } catch (e) {
+        toast.error(e.message)
+        return null
+      }
+    },
     // Platform
     async createShop(body) {
       const result = await mutate('post', '/restaurants', body, { scoped: false })
