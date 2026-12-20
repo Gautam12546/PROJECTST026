@@ -5,6 +5,7 @@ import request from 'supertest'
 import { createApp } from '../src/app.js'
 import { config } from '../src/config.js'
 import { indexes } from '../src/db.js'
+import { hmac } from '../src/billing.js'
 import { lookup } from '../src/ai/tools.js'
 import { ALERT_TTL_MS, createNotifier, runDailySummaries } from '../src/notify.js'
 import { fakeDb } from './helpers/fakeDb.js'
@@ -16,6 +17,7 @@ let db, app
 const post = (a, path) => a.post('/api/' + path).set('Origin', origin)
 const put = (a, path) => a.put('/api/' + path).set('Origin', origin)
 const patch = (a, path) => a.patch('/api/' + path).set('Origin', origin)
+const del = (a, path) => a.delete('/api/' + path).set('Origin', origin)
 
 async function who(name, role = 'customer', fullName = name) {
   const a = request.agent(app)
@@ -305,4 +307,143 @@ test('Daily sales summary runs in restaurant timezone, recovers if server was do
   assert.match(sent[0].message, /2026-12-20/)
   assert.match(sent[0].message, /1 orders/)
   assert.match(sent[0].message, /₹450/)
+})
+
+test('Staff role boundaries on /tables, /notifications, and alerts; guest secret isolation; and single settleOrder alert on double verify', async () => {
+  const sDb = fakeDb()
+  await indexes(sDb)
+  let seq = 0
+  const razorpayFor = () => ({
+    ping: async () => true,
+    createOrder: async () => ({ id: `order_alert_${++seq}` }),
+  })
+  const sApp = createApp(sDb, cfg, { razorpayFor })
+  const owner = request.agent(sApp)
+  await post(owner, 'auth/register')
+    .send({ name: 'Staff Guard Owner', email: 'sgowner@example.org', password: 'fictional-test-password', role: 'owner' })
+    .expect(200)
+  const slug = (await post(owner, 'restaurants').send({ name: 'Role Guard Bistro', tables: 2 }).expect(201)).body.slug
+  const sub = (await post(owner, `restaurants/${slug}/subscription`).send({}).expect(201)).body
+  await post(owner, `restaurants/${slug}/subscription/verify`).send({ orderId: sub.orderId }).expect(200)
+
+  const shopInfo = {
+    name: 'Role Guard Bistro',
+    address: '10 Guard Lane',
+    hours: '9 to 10',
+    wifiName: 'GuardGuestNet',
+    wifiPassword: 'SuperSecretWifiPassword',
+    alerts: {
+      phone: '+919876540001',
+      dailySummaryTime: '21:00',
+      events: { newOrder: true, callWaiter: true, requestBill: true, lowStock: true, dailySummary: false },
+    },
+  }
+  await put(owner, `restaurants/${slug}`).send(shopInfo).expect(204)
+  await put(owner, `restaurants/${slug}/payments`)
+    .send({ keyId: 'rzp_test_GuardKey1', keySecret: 'guard-secret-12345' })
+    .expect(204)
+  await post(owner, `restaurants/${slug}/menu`).send({ name: 'Masala Dosa', category: 'Mains', price: 150 }).expect(201)
+
+  const tables = (await owner.get(`/api/restaurants/${slug}/tables`).expect(200)).body
+  const table1 = tables.find((t) => t.number === 1)
+  const dishId = (await owner.get(`/api/restaurants/${slug}/state`).expect(200)).body.menu[0].id
+
+  async function acceptStaff(role, key) {
+    const inv = (await post(owner, `restaurants/${slug}/staff`)
+      .send({ name: key, email: `${key}@example.org`, role })
+      .expect(201)).body
+    const token = new URL(inv.inviteUrl).pathname.split('/').pop()
+    const agent = request.agent(sApp)
+    await post(agent, `auth/staff-invites/${token}/accept`).send({ password: `${key}-pass-123` }).expect(200)
+    return agent
+  }
+
+  const kitchen = await acceptStaff('Kitchen', 'sgkitchen')
+  const floor = await acceptStaff('Floor', 'sgfloor')
+  const staffManager = await acceptStaff('Manager', 'sgmanager')
+
+  // Kitchen and Floor staff get 403 on all /tables routes, /notifications, and changing alerts
+  for (const member of [kitchen, floor]) {
+    await member.get(`/api/restaurants/${slug}/tables`).expect(403)
+    await post(member, `restaurants/${slug}/tables`).send({ number: 5, seats: 4 }).expect(403)
+    await put(member, `restaurants/${slug}/tables`).send({ tables: [{ id: 1, seats: 4 }] }).expect(403)
+    await del(member, `restaurants/${slug}/tables/${table1.id}`).expect(403)
+    await member.get(`/api/restaurants/${slug}/notifications`).expect(403)
+    await post(member, `restaurants/${slug}/notifications/test`).send({}).expect(403)
+    await put(member, `restaurants/${slug}`)
+      .send({ name: 'Role Guard Bistro', address: '10 Guard Lane', hours: '9 to 10', alerts: shopInfo.alerts })
+      .expect(403)
+  }
+
+  // Manager staff can access /tables and update shop info, but cannot read notifications, send test alerts, or change alerts
+  await staffManager.get(`/api/restaurants/${slug}/tables`).expect(200)
+  await put(staffManager, `restaurants/${slug}`)
+    .send({ name: 'Role Guard Bistro', address: '10 Guard Lane', hours: '9 to 10' })
+    .expect(204)
+  await put(staffManager, `restaurants/${slug}`)
+    .send({ name: 'Role Guard Bistro', address: '10 Guard Lane', hours: '9 to 10', alerts: shopInfo.alerts })
+    .expect(403)
+  await staffManager.get(`/api/restaurants/${slug}/notifications`).expect(403)
+  await post(staffManager, `restaurants/${slug}/notifications/test`).send({}).expect(403)
+  const mgrState = (await staffManager.get(`/api/restaurants/${slug}/state`).expect(200)).body
+  assert.equal(mgrState.restaurant.alerts, undefined)
+
+  // Guest places a dine-in online order with personal details and verifies payment twice
+  const diner = request.agent(sApp)
+  await post(diner, 'auth/guest-session').send({}).expect(200)
+  const otherGuest = request.agent(sApp)
+  await post(otherGuest, 'auth/guest-session').send({}).expect(200)
+  const signedCustomer = request.agent(sApp)
+  await post(signedCustomer, 'auth/register')
+    .send({ name: 'Normal Customer', email: 'sgcust@example.org', password: 'fictional-test-password', role: 'customer' })
+    .expect(200)
+
+  const placed = (
+    await post(diner, `restaurants/${slug}/orders`)
+      .send({
+        type: 'dine-in',
+        tableToken: table1.token,
+        customerName: 'Private Guest Name',
+        customerPhone: '+919900001111',
+        note: '',
+        payment: 'online',
+        items: [{ id: dishId, qty: 1 }],
+      })
+      .expect(201)
+  ).body
+
+  const sig = hmac('guard-secret-12345', `${placed.payment.orderId}|pay_guard_1`)
+  const verifyUrl = `restaurants/${slug}/orders/${placed.id}/pay/verify`
+  await post(diner, verifyUrl).set('X-Order-Tracking-Token', placed.trackingToken).send({ paymentId: 'pay_guard_1', signature: sig }).expect(200)
+  await post(diner, verifyUrl).set('X-Order-Tracking-Token', placed.trackingToken).send({ paymentId: 'pay_guard_1', signature: sig }).expect(200)
+
+  // settleOrder alerted only once across duplicate payment verification
+  const alertsFeed = (await owner.get(`/api/restaurants/${slug}/notifications`).expect(200)).body.notifications
+  const orderAlerts = alertsFeed.filter((n) => n.type === 'newOrder')
+  assert.equal(orderAlerts.length, 1)
+  assert.ok(!JSON.stringify(orderAlerts).includes('Private Guest Name'))
+  assert.ok(!JSON.stringify(orderAlerts).includes('+919900001111'))
+
+  // Guests never receive wifiPassword, table tokens, alerts, or other customers' details
+  for (const viewer of [request(sApp), otherGuest, signedCustomer]) {
+    const state = (await viewer.get(`/api/restaurants/${slug}/state`).expect(200)).body
+    const tokRes = (await viewer.get(`/api/t/${table1.token}`).expect(200)).body
+    const dir = (await viewer.get('/api/restaurants').expect(200)).body
+    for (const payload of [JSON.stringify(state), JSON.stringify(tokRes), JSON.stringify(dir)]) {
+      assert.ok(!payload.includes('SuperSecretWifiPassword'))
+      assert.ok(!payload.includes(table1.token))
+      assert.ok(!payload.includes('+919876540001'))
+      assert.ok(!payload.includes('Private Guest Name'))
+      assert.ok(!payload.includes('+919900001111'))
+    }
+    assert.equal(state.restaurant.alerts, undefined)
+    assert.equal(state.restaurant.wifiPassword, undefined)
+    assert.ok(state.tables.every((t) => t.token === undefined))
+    assert.deepEqual(state.orders, [])
+  }
+
+  for (const authedGuest of [otherGuest, signedCustomer]) {
+    await authedGuest.get(`/api/restaurants/${slug}/tables`).expect(403)
+    await authedGuest.get(`/api/restaurants/${slug}/notifications`).expect(403)
+  }
 })

@@ -9,7 +9,6 @@ import { homeFor } from '@utils/roles'
 
 const PLATFORM_NAV = [
   { to: '/', label: 'Home', end: true },
-  { to: '/restaurants', label: 'Restaurants' },
   { to: '/scan', label: 'Scan QR' },
   { to: '/#how', label: 'How it works', hash: true },
   { to: '/#pricing', label: 'Pricing', hash: true },
