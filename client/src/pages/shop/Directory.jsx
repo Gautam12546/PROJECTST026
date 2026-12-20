@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { Search } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { ScanLine, Search } from 'lucide-react'
 import { RestaurantCard } from '@features/shops/Directory'
 import { useDirectory } from '@features/shops'
 import { useSEO } from '@utils/seo'
@@ -15,9 +16,14 @@ export default function DirectoryPage() {
         <h1 className="font-display text-display-md mt-2">Restaurants on Restro</h1>
         <p className="text-restro-text-secondary mt-3">Sitting at a restaurant? Scan the QR code on your table to open its menu directly.</p>
       </header>
-      <div className="relative w-full sm:w-96 mt-8">
-        <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-restro-text-muted" aria-hidden="true" />
-        <input className="input !rounded-full pl-11 !py-2.5 text-sm" placeholder="Search by name, cuisine or area" aria-label="Search restaurants" value={q} onChange={(e) => setQ(e.target.value)} />
+      <div className="flex flex-wrap items-center gap-3 mt-8">
+        <div className="relative w-full sm:w-96">
+          <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-restro-text-muted" aria-hidden="true" />
+          <input className="input !rounded-full pl-11 !py-2.5 text-sm" placeholder="Search by name, cuisine or area" aria-label="Search restaurants" value={q} onChange={(e) => setQ(e.target.value)} />
+        </div>
+        <Link to="/scan" className="btn-outline-gold btn-sm">
+          <ScanLine size={16} aria-hidden="true" /> Scan table QR
+        </Link>
       </div>
       {error && <p role="alert" className="text-restro-error mt-6">{error}</p>}
       {loaded && !list.length && !error && (

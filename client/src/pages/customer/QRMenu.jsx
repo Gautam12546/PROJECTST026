@@ -13,7 +13,7 @@ export default function QRMenu() {
   const table = tables.find((t) => t.id === Number(tableId))
 
   useEffect(() => {
-    if (table) setTable(table.id)
+    if (table) setTable(table.id, null)
   }, [table, setTable])
 
   if (!table) {
@@ -23,5 +23,5 @@ export default function QRMenu() {
       </div>
     )
   }
-  return <MenuView tableId={table.id} />
+  return <MenuView tableId={table.id} tableToken={null} />
 }

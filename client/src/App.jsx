@@ -23,6 +23,8 @@ const ShopScope = lazy(() => import('./pages/shop/ShopScope'))
 const Storefront = lazy(() => import('./pages/Storefront'))
 const RestaurantMenu = lazy(() => import('./pages/customer/RestaurantMenu'))
 const QRMenu = lazy(() => import('./pages/customer/QRMenu'))
+const TableToken = lazy(() => import('./pages/customer/TableToken'))
+const ScanQR = lazy(() => import('./pages/ScanQR'))
 
 // Protected customer pages
 const CustomerDashboard = lazy(() => import('./pages/customer/Dashboard'))
@@ -170,6 +172,8 @@ function App() {
             <Route element={<PublicLayout />}>
               <Route path="/" element={<Landing />} />
               <Route path="/ai-assistant" element={<AssistantPage />} />
+              <Route path="/scan" element={<ScanQR />} />
+              <Route path="/t/:token" element={<TableToken />} />
               <Route path="/restaurants" element={<Directory />} />
               <Route path="/r/:slug" element={<ShopScope />}>
                 <Route index element={<Storefront />} />

@@ -111,7 +111,12 @@ export function createApp(db, cfg, adapters = {}) {
       return res.status(413).json({ message: 'Upload one file up to 5 MB.' })
     if (err.type === 'entity.parse.failed') return res.status(400).json({ message: 'Invalid JSON.' })
     if (err.expose && err.status < 600) return res.status(err.status).json({ message: err.message })
-    console.error(req.method, req.originalUrl.split('?')[0], err.name, err.message)
+    console.error(
+      req.method,
+      req.originalUrl.split('?')[0].replace(/(\/api\/t\/)[^/]+/, '$1[redacted]'),
+      err.name,
+      err.message,
+    )
     res.status(500).json({ message: 'The request could not be completed.' })
   })
   return app

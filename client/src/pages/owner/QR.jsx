@@ -1,52 +1,123 @@
+import { useEffect, useState } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
 import { Link } from 'react-router-dom'
-import { Minus, Plus } from 'lucide-react'
-import { PageHeader } from '@components/ui/kit'
+import { Plus, Trash2 } from 'lucide-react'
+import toast from 'react-hot-toast'
+import { PageHeader, Field } from '@components/ui/kit'
 import { useRestaurant } from '@features/store'
 import { PUBLIC_URL } from '@services/config'
 
-const download = (id) => {
-  const svg = document.getElementById(`qr-${id}`)
+const download = (number) => {
+  const svg = document.getElementById(`qr-${number}`)
+  if (!svg) return
   const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(svg)], { type: 'image/svg+xml' }))
-  const a = Object.assign(document.createElement('a'), { href: url, download: `table-${id}.svg` })
+  const a = Object.assign(document.createElement('a'), { href: url, download: `table-${number}.svg` })
   a.click()
   URL.revokeObjectURL(url)
 }
 
 export default function OwnerQR() {
   const { slug, name } = useRestaurant((s) => s.restaurant)
-  const tables = useRestaurant((s) => s.tables)
-  const setTables = useRestaurant((s) => s.setTables)
-  const resize = (count) => {
-    const next = Math.max(1, Math.min(60, count))
-    if (next < tables.length && !window.confirm(`Remove table${tables.length - next > 1 ? 's' : ''} ${next + 1} to ${tables.length}? Their printed QR codes will stop working.`)) return
-    setTables(Array.from({ length: next }, (_, i) => tables[i] || { id: i + 1, seats: 4 }))
+  const managerTables = useRestaurant((s) => s.managerTables)
+  const fetchTables = useRestaurant((s) => s.fetchTables)
+  const addTable = useRestaurant((s) => s.addTable)
+  const removeTable = useRestaurant((s) => s.removeTable)
+
+  const nextNum = (managerTables.reduce((m, t) => Math.max(m, t.number || 0), 0) || 0) + 1
+  const [number, setNumber] = useState('')
+  const [seats, setSeats] = useState('4')
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    if (slug) fetchTables()
+  }, [slug, fetchTables])
+
+  const onAdd = async (e) => {
+    e.preventDefault()
+    if (busy) return
+    const num = Math.round(Number(number || nextNum))
+    const seatCount = Math.max(1, Math.min(30, Math.round(Number(seats) || 4)))
+    if (!Number.isInteger(num) || num < 1 || num > 999) return toast.error('Enter a table number between 1 and 999.')
+    setBusy(true)
+    const created = await addTable({ number: num, seats: seatCount })
+    setBusy(false)
+    if (created) {
+      setNumber('')
+      toast.success(`Table ${num} added`)
+    }
   }
+
+  const onRemove = async (t) => {
+    if (!window.confirm(`Remove Table ${t.number}? Its printed QR code will stop working.`)) return
+    const ok = await removeTable(t.id)
+    if (ok) toast.success(`Table ${t.number} removed`)
+  }
+
   const base = PUBLIC_URL || window.location.origin
   return (
     <>
-      <PageHeader title="Table QR codes" text={`Each code opens ${name} at that table. Codes point to ${base}. Set VITE_PUBLIC_URL to your live address before printing.`}>
+      <PageHeader
+        title="Table QR codes"
+        text={`Each QR opens ${name} at that table using a unique /t/ token. Codes point to ${base}. Set VITE_PUBLIC_URL before printing.`}
+      >
         <div className="flex items-center gap-3 print:hidden">
-          <div className="inline-flex items-center gap-2 rounded-xl border border-restro-border px-2 py-1" role="group" aria-label="Number of tables">
-            <button className="p-1.5" onClick={() => resize(tables.length - 1)} aria-label="One fewer table"><Minus size={16} /></button>
-            <span className="font-mono text-sm w-16 text-center">{tables.length} tables</span>
-            <button className="p-1.5" onClick={() => resize(tables.length + 1)} aria-label="One more table"><Plus size={16} /></button>
-          </div>
           <button className="btn-secondary" onClick={() => window.print()}>Print all</button>
         </div>
       </PageHeader>
+
+      <form onSubmit={onAdd} className="panel p-4 mb-6 flex flex-wrap items-end gap-4 print:hidden">
+        <Field label="Table number" id="tableNumber">
+          <input
+            id="tableNumber"
+            type="number"
+            min="1"
+            max="999"
+            className="input !w-36 !py-2 font-mono"
+            placeholder={String(nextNum)}
+            value={number}
+            onChange={(e) => setNumber(e.target.value)}
+          />
+        </Field>
+        <Field label="Seats" id="tableSeats">
+          <input
+            id="tableSeats"
+            type="number"
+            min="1"
+            max="30"
+            className="input !w-28 !py-2 font-mono"
+            value={seats}
+            onChange={(e) => setSeats(e.target.value)}
+          />
+        </Field>
+        <button className="btn-primary btn-sm" disabled={busy}>
+          <Plus size={16} aria-hidden="true" /> Add table
+        </button>
+      </form>
+
       <ul className="grid gap-4 grid-cols-2 lg:grid-cols-4">
-        {tables.map((t) => (
-          <li key={t.id} className="rounded-2xl bg-white text-[#1C1712] p-4 text-center break-inside-avoid">
-            <p className="font-display font-bold">{name}</p>
-            <QRCodeSVG id={`qr-${t.id}`} value={`${base}/r/${slug}/table/${t.id}`} size={200} marginSize={2} className="w-full h-auto my-2" />
-            <p className="font-display text-xl">Table {t.id}</p>
-            <div className="flex justify-center gap-3 mt-2 text-sm print:hidden">
-              <button className="underline" onClick={() => download(t.id)}>Download</button>
-              <Link className="underline" to={`/r/${slug}/table/${t.id}`}>Test</Link>
-            </div>
-          </li>
-        ))}
+        {managerTables.map((t) => {
+          const url = `${base}/t/${t.token}`
+          return (
+            <li key={t.id} className="rounded-2xl bg-white text-[#1C1712] p-4 text-center break-inside-avoid flex flex-col">
+              <p className="font-display font-bold">{name}</p>
+              <QRCodeSVG id={`qr-${t.number}`} value={url} size={200} marginSize={2} className="w-full h-auto my-2" />
+              <p className="font-display text-xl">Table {t.number}</p>
+              <p className="text-xs text-black/60">{t.seats} seats</p>
+              <div className="flex justify-center items-center gap-3 mt-3 text-sm print:hidden">
+                <button type="button" className="underline" onClick={() => download(t.number)}>Download</button>
+                <Link className="underline" to={`/t/${t.token}`}>Test</Link>
+                <button
+                  type="button"
+                  className="text-[#B91C1C] inline-flex items-center gap-1 hover:underline"
+                  onClick={() => onRemove(t)}
+                  aria-label={`Remove Table ${t.number}`}
+                >
+                  <Trash2 size={14} aria-hidden="true" /> Remove
+                </button>
+              </div>
+            </li>
+          )
+        })}
       </ul>
     </>
   )

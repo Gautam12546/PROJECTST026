@@ -3,8 +3,8 @@ import { fail } from './config.js'
 
 // Words that would clash with app routes or look official.
 export const RESERVED = new Set([
-  'api', 'admin', 'owner', 'customer', 'login', 'register', 'start', 'menu', 'mine', 'new', 'r',
-  'qr', 'pricing', 'restaurants', 'restaurant', 'assistant', 'ai-assistant', 'static', 'assets',
+  'api', 'admin', 'owner', 'customer', 'login', 'register', 'start', 'menu', 'mine', 'new', 'r', 't',
+  'scan', 'qr', 'pricing', 'restaurants', 'restaurant', 'assistant', 'ai-assistant', 'static', 'assets',
   'forgot-password', 'reset-password', 'verify-email', 'support', 'help', 'about', 'null', 'undefined',
 ])
 
