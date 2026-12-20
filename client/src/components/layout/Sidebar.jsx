@@ -1,7 +1,7 @@
 import ThemeToggle from '@components/ui/ThemeToggle'
 import { useEffect, useState } from 'react'
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
-import { Menu, X, LayoutDashboard, Store, UtensilsCrossed, ChefHat, BarChart3, Bot, QrCode, Users, Settings, ReceiptText, ShoppingBag, User, LogOut, ShieldCheck, CreditCard, ExternalLink, Wallet } from 'lucide-react'
+import { Menu, X, LayoutDashboard, Store, UtensilsCrossed, ChefHat, BarChart3, Bot, QrCode, Users, Settings, ReceiptText, ShoppingBag, User, LogOut, ShieldCheck, CreditCard, ExternalLink, Wallet, Bell } from 'lucide-react'
 import { useAuth } from '@contexts/AuthContext'
 import { Logo } from '@components/ui/kit'
 import { useRestaurant } from '@features/store'
@@ -12,7 +12,7 @@ const NAV = {
   owner: [
     ['/owner/dashboard', 'Dashboard', LayoutDashboard], ['/owner/orders', 'Kitchen board', ChefHat],
     ['/owner/menu', 'Menu', UtensilsCrossed], ['/owner/analytics', 'Analytics', BarChart3],
-    ['/owner/qr', 'Table QR codes', QrCode], ['/owner/ai-studio', 'AI studio', Bot],
+    ['/owner/qr', 'Table QR codes', QrCode], ['/owner/alerts', 'Alerts', Bell], ['/owner/ai-studio', 'AI studio', Bot],
     ['/owner/restaurant', 'Restaurant', Store], ['/owner/staff', 'Staff', Users], ['/owner/payments', 'Online payments', Wallet], ['/owner/billing', 'Plan and billing', CreditCard], ['/owner/settings', 'Settings', Settings],
   ],
   customer: [

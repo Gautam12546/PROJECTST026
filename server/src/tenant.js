@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { fail } from './config.js'
+import { DEFAULT_ALERTS } from './notify.js'
 
 // Words that would clash with app routes or look official.
 export const RESERVED = new Set([
@@ -67,6 +68,11 @@ export function shapeShop(shop, manage = false, now = Date.now()) {
       lowStockThreshold: shop.lowStockThreshold ?? 5,
       wifiName: shop.wifiName || '',
       hasWifiPassword: Boolean(shop.wifiPassword),
+      alerts: {
+        phone: shop.alerts?.phone || '',
+        dailySummaryTime: shop.alerts?.dailySummaryTime || DEFAULT_ALERTS.dailySummaryTime,
+        events: { ...DEFAULT_ALERTS.events, ...(shop.alerts?.events || {}) },
+      },
       plan: { status, paidUntil: shop.plan?.paidUntil || null, sample: Boolean(shop.sample) },
       suspended: Boolean(shop.suspended),
       createdAt: shop.createdAt,

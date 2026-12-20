@@ -19,7 +19,7 @@ const remember = (slug, cart) => {
   }
 }
 // Everything that belongs to one restaurant. Reset whenever the restaurant changes.
-const emptyShop = () => ({ restaurant: {}, menu: [], staff: [], tables: [], managerTables: [], categories: [], shopOrders: [], serviceRequests: [], dashboard: null, shopLoaded: false, notFound: false })
+const emptyShop = () => ({ restaurant: {}, menu: [], staff: [], tables: [], managerTables: [], categories: [], shopOrders: [], serviceRequests: [], notifications: [], notifyProvider: 'mock', dashboard: null, shopLoaded: false, notFound: false })
 const emptyAccount = () => ({ orders: [], shops: [], restaurants: [], accounts: [], tickets: [] })
 
 let generation = 0,
@@ -206,6 +206,32 @@ export const useLive = create((set, get) => {
       } catch (e) {
         toast.error(e.message)
         return null
+      }
+    },
+    async fetchNotifications() {
+      const slug = get().slug
+      if (!slug) return []
+      try {
+        const res = await api.get(`/restaurants/${slug}/notifications`)
+        if (get().slug === slug) {
+          set({ notifications: res.data.notifications || [], notifyProvider: res.data.provider || 'mock' })
+        }
+        return res.data.notifications || []
+      } catch (e) {
+        toast.error(e.message)
+        return []
+      }
+    },
+    async sendTestAlert() {
+      const slug = get().slug
+      if (!slug) return false
+      try {
+        await api.post(`/restaurants/${slug}/notifications/test`, {})
+        await get().fetchNotifications()
+        return true
+      } catch (e) {
+        toast.error(e.message)
+        return false
       }
     },
     // Platform

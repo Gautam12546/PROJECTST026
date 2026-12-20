@@ -42,6 +42,7 @@ const OwnerOrders = lazy(() => import('./pages/owner/Orders'))
 const OwnerAnalytics = lazy(() => import('./pages/owner/Analytics'))
 const OwnerStaff = lazy(() => import('./pages/owner/Staff'))
 const OwnerQR = lazy(() => import('./pages/owner/QR'))
+const OwnerAlerts = lazy(() => import('./pages/owner/Alerts'))
 const OwnerAIStudio = lazy(() => import('./pages/owner/AIStudio'))
 const OwnerSettings = lazy(() => import('./pages/owner/Settings'))
 const OwnerNewShop = lazy(() => import('./pages/owner/NewShop'))
@@ -215,6 +216,7 @@ function App() {
               <Route path="/owner/analytics" element={<OwnerAnalytics />} />
               <Route path="/owner/staff" element={<OwnerStaff />} />
               <Route path="/owner/qr" element={<OwnerQR />} />
+              <Route path="/owner/alerts" element={<OwnerAlerts />} />
               <Route path="/owner/ai-studio" element={<OwnerAIStudio />} />
               <Route path="/owner/settings" element={<OwnerSettings />} />
               <Route path="/owner/new" element={<OwnerNewShop />} />

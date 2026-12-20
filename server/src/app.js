@@ -6,6 +6,7 @@ import cookieParser from 'cookie-parser'
 import { ZodError, z } from 'zod'
 import { auth } from './auth.js'
 import { fail, restrict } from './config.js'
+import { createNotifier } from './notify.js'
 import { createHub } from './realtime.js'
 import { isManager, planStatus } from './tenant.js'
 import { restaurant } from './restaurant.js'
@@ -18,8 +19,10 @@ const SAFE = new Set(['GET', 'HEAD', 'OPTIONS'])
 export function createApp(db, cfg, adapters = {}) {
   const app = express(),
     hub = adapters.hub || createHub(),
+    notifier = adapters.notifier || createNotifier(db, cfg, adapters),
     sessions = auth(db, cfg, hub)
   app.locals.hub = hub
+  app.locals.notifier = notifier
   const allowed = new Set(cfg.APP_ORIGINS)
   app.disable('x-powered-by')
   if (cfg.TRUST_PROXY_HOPS) app.set('trust proxy', cfg.TRUST_PROXY_HOPS)
@@ -93,7 +96,7 @@ export function createApp(db, cfg, adapters = {}) {
     })
     if (!client) return res.status(429).json({ message: 'Too many live connections open.' })
   })
-  const scopedAdapters = { ...adapters, hub }
+  const scopedAdapters = { ...adapters, hub, notifier }
   app.use('/api/auth', sessions.router)
   app.use('/api/ai', aiRoutes(db, cfg, scopedAdapters))
   app.use('/api', restaurant(db, cfg, scopedAdapters), billing(db, cfg, scopedAdapters), paymentsRouter(db, cfg, scopedAdapters))

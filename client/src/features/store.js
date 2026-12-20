@@ -24,7 +24,7 @@ const withTokens = (shop) =>
 function view(all, slug) {
   const shop = all.shops.find((s) => s.slug === slug)
   const base = { orders: all.orders, shops: all.shops, restaurants: all.shops, shopLoaded: Boolean(shop), notFound: Boolean(slug) && !shop }
-  if (!shop) return { ...base, restaurant: {}, menu: [], tables: [], managerTables: [], categories: [], staff: [], shopOrders: [], serviceRequests: [] }
+  if (!shop) return { ...base, restaurant: {}, menu: [], tables: [], managerTables: [], categories: [], staff: [], shopOrders: [], serviceRequests: [], notifications: [], notifyProvider: 'mock' }
   const { tables: _rawTables, categories, ownerEmail: _o, plan, payments, wifiPassword, ...rest } = shop
   const managerTables = withTokens(shop)
   const tables = managerTables.map(({ number, seats }) => ({ id: number, number, seats }))
@@ -35,6 +35,11 @@ function view(all, slug) {
       ...rest,
       timezone: shop.timezone || 'Asia/Kolkata',
       lowStockThreshold: shop.lowStockThreshold ?? 5,
+      alerts: shop.alerts || {
+        phone: '',
+        dailySummaryTime: '21:00',
+        events: { newOrder: true, callWaiter: true, requestBill: true, lowStock: true, dailySummary: false },
+      },
       hasWifi: Boolean(shop.wifiName),
       hasWifiPassword: Boolean(wifiPassword),
       onlinePayments: Boolean(payments),
@@ -50,6 +55,8 @@ function view(all, slug) {
     // Orders waiting for an online payment are not the kitchen's yet.
     shopOrders: all.orders.filter((o) => o.restaurantSlug === slug && o.status !== 'pending_payment'),
     serviceRequests: (all.serviceRequests || []).filter((r) => r.restaurantSlug === slug && r.status === 'open'),
+    notifications: (all.notifications || []).filter((n) => n.restaurantSlug === slug).slice(0, 50),
+    notifyProvider: 'mock',
   }
 }
 const slugify = (name) =>
@@ -203,7 +210,14 @@ export const useRestaurant = !DEMO_MODE
               if (rest.wifiName === '') next.wifiPassword = ''
               if (clearWifiPassword) next.wifiPassword = ''
               else if (wifiPassword) next.wifiPassword = wifiPassword
-              editShop(next)
+              edit((all) => ({
+                ...all,
+                shops: all.shops.map((x) => (x.slug === get().slug ? { ...x, ...next } : x)),
+                notifications:
+                  next.alerts?.phone === ''
+                    ? (all.notifications || []).map((n) => (n.restaurantSlug === get().slug ? { ...n, to: '••••' } : n))
+                    : all.notifications || [],
+              }))
             },
             setTables: (tables) => editShop({ tables }),
             fetchTables: async () => get().managerTables,
@@ -275,6 +289,28 @@ export const useRestaurant = !DEMO_MODE
                 ...all,
                 serviceRequests: (all.serviceRequests || []).map((r) => (r.id === id ? { ...r, status: 'done' } : r)),
               }))
+              return true
+            },
+            fetchNotifications: async () => get().notifications,
+            sendTestAlert: async () => {
+              const phone = get().restaurant.alerts?.phone
+              if (!phone) {
+                toast.error('Save an alert phone number in Restaurant settings first.')
+                return false
+              }
+              const doc = {
+                id: `ntf-${Date.now().toString(36)}`,
+                restaurantSlug: get().slug,
+                type: 'test',
+                channel: 'whatsapp',
+                to: `${phone.slice(0, 3)}••••${phone.slice(-4)}`,
+                message: `Test alert for ${get().restaurant.name}. Simulated: not sent to WhatsApp.`,
+                status: 'mock_sent',
+                simulated: true,
+                notice: 'Simulated: not sent to WhatsApp',
+                createdAt: Date.now(),
+              }
+              edit((all) => ({ ...all, notifications: [doc, ...(all.notifications || [])] }))
               return true
             },
             fetchDashboard: async (days = 7) => {
