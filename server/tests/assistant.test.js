@@ -101,7 +101,8 @@ test('Restaurant details, payments and cancelling come from that restaurant', as
 
 test('Orders: guests see only their own; only the restaurant owner sees its kitchen queue', async () => {
   assert.match((await ask(guest, 'Show my recent orders', A)).answer, /no orders/)
-  const order = { type: 'dine-in', tableId: 2, note: '', payment: 'table', items: [{ id: menuA.find((m) => m.name === 'Paneer Tikka').id, qty: 2 }] }
+  const table2Token = (await ownerA.get(`/api/restaurants/${A}/tables`).expect(200)).body.find((table) => table.number === 2).token
+  const order = { type: 'dine-in', tableId: 2, tableToken: table2Token, note: '', payment: 'table', items: [{ id: menuA.find((m) => m.name === 'Paneer Tikka').id, qty: 2 }] }
   const placed = (await post(guest, `restaurants/${A}/orders`).send(order).expect(201)).body
   const mine = await ask(guest, 'What’s the status of my last order?', A, 'orders')
   assert.match(mine.answer, new RegExp(placed.id.slice(-4).toUpperCase()))
@@ -126,10 +127,11 @@ test('Anonymous table guests can use restaurant-scoped AI without exposing anoth
   const { body: session } = await post(anonymous, 'auth/guest-session').send({}).expect(200)
   const tableId = (await request(app).get(`/api/restaurants/${A}/state`).expect(200)).body.tables[0].id
   const tableIdB = (await request(app).get(`/api/restaurants/${B}/state`).expect(200)).body.tables[0].id
+  const tableToken = (await ownerA.get(`/api/restaurants/${A}/tables`).expect(200)).body.find((table) => table.number === tableId).token
   const dishId = menuA.find((m) => m.name === 'Paneer Tikka').id
   const order = (
     await post(anonymous, `restaurants/${A}/orders`)
-      .send({ type: 'dine-in', tableId, note: '', payment: 'table', customerName: 'Anonymous diner', items: [{ id: dishId, qty: 1 }] })
+      .send({ type: 'dine-in', tableId, tableToken, note: '', payment: 'table', customerName: 'Anonymous diner', items: [{ id: dishId, qty: 1 }] })
       .expect(201)
   ).body
 
@@ -139,7 +141,7 @@ test('Anonymous table guests can use restaurant-scoped AI without exposing anoth
   assert.match((await ask(anonymous, 'Show my recent orders', B, 'orders', tableIdB, ownOrders.conversationId)).answer, /no orders/)
   assert.equal((await ask(anonymous, 'open the restaurants', A, 'general', tableId)).action.route, `/r/${A}/table/${tableId}`)
   assert.equal((await ask(anonymous, 'help me open a support ticket', A, 'orders', tableId)).action, null)
-  await post(anonymous, 'ai/chat').send({ message: 'hello', slug: A }).expect(400)
+  await post(anonymous, 'ai/chat').send({ message: 'hello', slug: A }).expect(200)
 
   const stranger = request.agent(app)
   const { body: strangerSession } = await post(stranger, 'auth/guest-session').send({}).expect(200)

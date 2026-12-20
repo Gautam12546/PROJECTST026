@@ -313,9 +313,17 @@ test('Staff role boundaries on /tables, /notifications, and alerts; guest secret
   const sDb = fakeDb()
   await indexes(sDb)
   let seq = 0
+  let gatewayOrderId = ''
+  let amount = 0
   const razorpayFor = () => ({
     ping: async () => true,
-    createOrder: async () => ({ id: `order_alert_${++seq}` }),
+    createOrder: async (input) => {
+      amount = input.amount
+      gatewayOrderId = `order_alert_${++seq}`
+      return { id: gatewayOrderId }
+    },
+    fetchPayment: async (id) => ({ id, order_id: gatewayOrderId, amount, currency: 'INR', status: 'captured' }),
+    capturePayment: async (id, value) => ({ id, order_id: gatewayOrderId, amount: value, currency: 'INR', status: 'captured' }),
   })
   const sApp = createApp(sDb, cfg, { razorpayFor })
   const owner = request.agent(sApp)

@@ -174,11 +174,28 @@ export async function payForOrder(order, { name, email } = {}, trackingToken) {
     const base = `/restaurants/${order.restaurantSlug}/orders/${order.id}`
     const config = trackingToken ? { headers: { 'X-Order-Tracking-Token': trackingToken } } : {}
     const { data: checkout } = await api.post(`${base}/pay`, {}, config)
-    const paid = await openCheckout({ ...checkout, name: order.restaurantName || 'Restaurant', description: `Order at ${order.restaurantName || 'the restaurant'}`, prefill: { name, email } })
+    if (checkout.paid) {
+      await store.refresh()
+      toast.success('Payment confirmed. Your order is with the kitchen.')
+      return true
+    }
+    window.dispatchEvent(new Event('restro:payment-open'))
+    let paid
+    try {
+      paid = await openCheckout({
+        ...checkout,
+        name: order.restaurantName || 'Restaurant',
+        description: `Order at ${order.restaurantName || 'the restaurant'}`,
+        prefill: { name, email },
+      })
+    } finally {
+      window.dispatchEvent(new Event('restro:payment-close'))
+    }
     if (!paid) {
-      toast('Payment not completed. You can pay from the order page.')
+      toast('Payment not completed. Your cart is saved; retry when you are ready.')
       return false
     }
+    if (paid.failed) return false
     await api.post(`${base}/pay/verify`, paid, config)
     await store.refresh()
     toast.success('Payment received. Your order is with the kitchen.')

@@ -4,7 +4,10 @@ import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { BookOpen, X, TicketCheck } from 'lucide-react'
 import { confirmTicket } from '@services/ai'
+import { useAuth } from '@contexts/AuthContext'
 import { useLive } from '@features/live'
+import { useRestaurant } from '@features/store'
+import { inr } from '@utils/format'
 import toast from 'react-hot-toast'
 
 const markdown = {
@@ -74,6 +77,14 @@ function Proposal({ action, conversationId }) {
 export default function Message({ turn, conversationId }) {
   const modal = useRef(),
     [active, setActive] = useState(null)
+  const { user, guestSession } = useAuth()
+  const { menu, restaurant } = useRestaurant()
+  const addToCart = useRestaurant((s) => s.addToCart)
+  const recommendations = !user && guestSession && restaurant.slug
+    ? [...new Map((turn.sources || []).flatMap((source) => source.items || []).map((item) => [item.id, item])).values()]
+        .map((item) => menu.find((dish) => dish.id === item.id && dish.available))
+        .filter(Boolean)
+    : []
   return (
     <article className="turn">
       <p className="question">{turn.message}</p>
@@ -83,6 +94,21 @@ export default function Message({ turn, conversationId }) {
             {turn.answer}
           </ReactMarkdown>
         </div>
+      )}
+      {recommendations.length > 0 && (
+        <ul className="grid gap-2 mt-3">
+          {recommendations.map((dish) => (
+            <li key={dish.id} className="flex items-center justify-between gap-3 rounded-xl border border-restro-border bg-restro-bg-elevated p-3">
+              <span className="min-w-0">
+                <strong className="block truncate text-sm">{dish.name}</strong>
+                <span className="text-xs text-restro-text-muted">{inr(dish.price)}</span>
+              </span>
+              <button type="button" className="btn-secondary btn-sm shrink-0" onClick={() => addToCart(dish.id)} aria-label={`Add ${dish.name} to cart`}>
+                Add
+              </button>
+            </li>
+          ))}
+        </ul>
       )}
       <div className="flex flex-wrap gap-1.5 mt-2">
         {turn.sources?.map((s) => (

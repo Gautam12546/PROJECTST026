@@ -7,7 +7,7 @@ import { isManager } from '../tenant.js'
 
 const staffOnly = ['analytics', 'kitchen', 'billing']
 const paths = (shop, guestSessionId, tableId) => ({
-  menu: shop ? (guestSessionId ? `/r/${shop.slug}/table/${tableId}` : `/r/${shop.slug}/menu`) : '/',
+  menu: shop ? (guestSessionId && tableId ? `/r/${shop.slug}/table/${tableId}` : `/r/${shop.slug}/menu`) : '/',
   orders: '/customer/orders',
   cart: '/customer/cart',
   profile: '/customer/profile',
@@ -47,7 +47,7 @@ export async function lookup(db, user, input, shop = null, guestSessionId = null
       .collection('menu')
       .find(
         { restaurantId: shop._id, available: true },
-        { projection: { _id: 0, name: 1, price: 1, desc: 1, category: 1, tags: 1, prep: 1 } },
+        { projection: { _id: 0, id: 1, name: 1, price: 1, desc: 1, category: 1, tags: 1, prep: 1 } },
       )
       .limit(200)
       .toArray()
@@ -143,10 +143,17 @@ export function createTools({ db, cfg, user, guestSessionId, tableId, embed, sen
           restaurant: 'Restaurant details',
         }[args.resource]
         const result = []
-        for (let i = 0; i < rows.length; i += 7)
+        for (let i = 0; i < rows.length; i += 7) {
+          const batch = rows.slice(i, i + 7)
           result.push(
-            add(title, JSON.stringify(rows.slice(i, i + 7)), { source: 'Restaurant database' }),
+            add(title, JSON.stringify(batch), {
+              source: 'Restaurant database',
+              ...(args.resource === 'menu'
+                ? { items: batch.map(({ id, name, price, prep }) => ({ id, name, price, prep })) }
+                : {}),
+            }),
           )
+        }
         return result
       },
     ),

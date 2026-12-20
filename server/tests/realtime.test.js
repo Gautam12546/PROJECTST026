@@ -263,6 +263,7 @@ test('SSE enforces auth, proxy headers, connection limits, tenant/guest isolatio
   const slugA = await openShop(ownerA, 'SSE Kitchen A')
   const slugB = await openShop(ownerB, 'SSE Kitchen B')
   const dishA = (await request(app).get(`/api/restaurants/${slugA}/state`)).body.menu[0].id
+  const table1Token = (await ownerA.get(`/api/restaurants/${slugA}/tables`).expect(200)).body.find((table) => table.number === 1).token
 
   const [cookieOwnerA, cookieOwnerB, cookieGuest1, cookieGuest2] = [
     cookieOf(ownerA),
@@ -310,7 +311,7 @@ test('SSE enforces auth, proxy headers, connection limits, tenant/guest isolatio
   // Guest 1 places order at Shop A (Table 1); Guest 2 is also at Table 1 -> Guest 2 must NOT receive it; Owner B must NOT receive it
   const ord = (
     await post(guest1, `restaurants/${slugA}/orders`)
-      .send({ type: 'dine-in', tableId: 1, note: '', payment: 'table', items: [{ id: dishA, qty: 1 }] })
+      .send({ type: 'dine-in', tableId: 1, tableToken: table1Token, note: '', payment: 'table', items: [{ id: dishA, qty: 1 }] })
       .expect(201)
   ).body
 
@@ -323,7 +324,14 @@ test('SSE enforces auth, proxy headers, connection limits, tenant/guest isolatio
 
   const anonymousOrder = (
     await post(anonymousGuest1, `restaurants/${slugA}/orders`)
-      .send({ type: 'dine-in', tableId: 1, payment: 'counter', customerName: 'Walk-in', items: [{ id: dishA, qty: 1 }] })
+      .send({
+        type: 'dine-in',
+        tableId: 1,
+        tableToken: (await ownerA.get(`/api/restaurants/${slugA}/tables`).expect(200)).body.find((table) => table.number === 1).token,
+        payment: 'counter',
+        customerName: 'Walk-in',
+        items: [{ id: dishA, qty: 1 }],
+      })
       .expect(201)
   ).body
   await waitFor(() => sAnonymous1.events.some((e) => e.event === 'order' && e.data.order.id === anonymousOrder.id))
@@ -418,7 +426,7 @@ test('Staff live streams receive only the events allowed by their restaurant rol
     assert.equal(kitchenStream.events.some((e) => e.event === 'service'), false)
 
     const order = (await post(guest, `restaurants/${slug}/orders`)
-      .send({ type: 'dine-in', tableId: 2, note: '', payment: 'counter', items: [{ id: menuId, qty: 1 }] })
+      .send({ type: 'dine-in', tableId: 2, tableToken: table2.token, note: '', payment: 'counter', items: [{ id: menuId, qty: 1 }] })
       .expect(201)).body
     await waitFor(() => kitchenStream.events.some((e) => e.event === 'order' && e.data.order.id === order.id))
     assert.equal(floorStream.events.some((e) => e.event === 'order'), false)

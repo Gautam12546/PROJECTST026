@@ -37,6 +37,19 @@ export function razorpayClient({ keyId, keySecret }) {
       if (!res.ok) throw Object.assign(new Error('Razorpay could not confirm the payment'), { status: res.status })
       return res.json()
     },
+    async capturePayment(paymentId, amount) {
+      const res = await call('/payments/' + encodeURIComponent(paymentId) + '/capture', {
+        method: 'POST',
+        body: JSON.stringify({ amount, currency: 'INR' }),
+      })
+      if (!res.ok) throw Object.assign(new Error('Razorpay could not capture the payment'), { status: res.status })
+      return res.json()
+    },
+    async fetchOrderPayments(orderId) {
+      const res = await call('/orders/' + encodeURIComponent(orderId) + '/payments')
+      if (!res.ok) throw Object.assign(new Error('Razorpay could not reconcile this order'), { status: res.status })
+      return res.json()
+    },
     /** true when Razorpay accepts these keys, false when it rejects them. */
     async ping() {
       const res = await call('/orders?count=1')

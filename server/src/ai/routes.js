@@ -125,7 +125,7 @@ export function aiRoutes(db, cfg, adapters) {
     if (!req.user && !req.guestSession) fail(401, 'Start a guest session or sign in to use Restro AI.')
     const guest = !req.user
     const { message, page, slug, tableId, conversationId = randomUUID() } = chat.parse(req.body)
-    if (guest && (!slug || !tableId)) fail(400, 'Open this restaurant’s table QR menu to use Restro AI.')
+    if (guest && !slug) fail(400, 'Open a restaurant menu to use Restro AI.')
     const shop = await find(slug)
     // A shop that is not public yet may only be questioned by its owner.
     if (slug && (!shop || (!isManager(req.user, shop) && ['unpaid', 'suspended'].includes(planStatus(shop)))))
@@ -134,7 +134,7 @@ export function aiRoutes(db, cfg, adapters) {
       if (isManager(req.user, shop)) return subscriptionRequired(res)
       fail(404, 'Restaurant currently unavailable.')
     }
-    if (guest && !shop.tables?.some((table) => table.id === tableId)) fail(404, 'Restaurant table not found.')
+    if (guest && tableId && !shop.tables?.some((table) => table.id === tableId)) fail(404, 'Restaurant table not found.')
     const user = req.user || { _id: `guest:${req.guestSession.id}`, role: 'customer' }
     const history = guest
       ? await turns

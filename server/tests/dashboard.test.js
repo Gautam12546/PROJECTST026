@@ -38,10 +38,18 @@ async function openShop(owner, name) {
 before(async () => {
   db = fakeDb()
   await indexes(db)
+  let gatewayOrderId = ''
+  let amount = 0
   app = createApp(db, cfg, {
     razorpayFor: () => ({
       ping: async () => true,
-      createOrder: async ({ amount }) => ({ id: 'rzp_ord_' + randomUUID().slice(0, 8), amount }),
+      createOrder: async (order) => {
+        amount = order.amount
+        gatewayOrderId = 'rzp_ord_' + randomUUID().slice(0, 8)
+        return { id: gatewayOrderId, amount }
+      },
+      fetchPayment: async (id) => ({ id, order_id: gatewayOrderId, amount, currency: 'INR', status: 'captured' }),
+      capturePayment: async (id, value) => ({ id, order_id: gatewayOrderId, amount: value, currency: 'INR', status: 'captured' }),
     }),
   })
 })
@@ -69,11 +77,14 @@ test('Dashboard enforces ownership, isolation, first-name-only reviews, top-5 sn
   const biryani = menuA.find((m) => m.name === 'Old Name Biryani')
   const chai = menuA.find((m) => m.name === 'Masala Chai')
   const pizzaB = (await ownerB.get(`/api/restaurants/${slugB}/state`)).body.menu[0]
+  const tableTokens = (await ownerA.get(`/api/restaurants/${slugA}/tables`)).body
+  const table1Token = tableTokens.find((table) => table.number === 1).token
+  const table2Token = tableTokens.find((table) => table.number === 2).token
 
   // Place & serve an order on A with Biryani
   const o1 = (
     await post(guest, `restaurants/${slugA}/orders`)
-      .send({ type: 'dine-in', tableId: 1, note: '', payment: 'table', items: [{ id: biryani.id, qty: 2 }] })
+      .send({ type: 'dine-in', tableId: 1, tableToken: table1Token, note: '', payment: 'table', items: [{ id: biryani.id, qty: 2 }] })
       .expect(201)
   ).body
   for (const s of ['preparing', 'ready', 'served']) await patch(ownerA, `restaurants/${slugA}/orders/${o1.id}`).send({ status: s }).expect(204)
@@ -81,7 +92,7 @@ test('Dashboard enforces ownership, isolation, first-name-only reviews, top-5 sn
 
   // Place another active order at Table 2 (not served yet -> busy table, NOT counted in sales)
   await post(guest, `restaurants/${slugA}/orders`)
-    .send({ type: 'dine-in', tableId: 2, note: '', payment: 'table', items: [{ id: chai.id, qty: 1 }] })
+    .send({ type: 'dine-in', tableId: 2, tableToken: table2Token, note: '', payment: 'table', items: [{ id: chai.id, qty: 1 }] })
     .expect(201)
 
   // Place a cancelled order (must be skipped in sales)

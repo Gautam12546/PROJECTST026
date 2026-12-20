@@ -136,24 +136,24 @@ test('Token route /api/t/:token resolves menu and proves table presence; legacy 
   const srv = (await post(request(app), `restaurants/${slug}/table-service`).send({ tableToken: rotated.token, type: 'bill' }).expect(201)).body
   assert.equal(srv.tableId, 2)
 
-  // Dine-in order accepts tableToken (resolving table 2) AND legacy tableId (table 1)
+  // Dine-in orders must use the scanned table token; client-supplied table IDs are not authoritative.
   const byToken = (
     await post(guest, `restaurants/${slug}/orders`)
       .send({ type: 'dine-in', tableToken: rotated.token, note: '', payment: 'table', items: [{ id: dishId, qty: 1 }] })
       .expect(201)
   ).body
-  const byLegacy = (
-    await post(guest, `restaurants/${slug}/orders`)
-      .send({ type: 'dine-in', tableId: 1, note: '', payment: 'table', items: [{ id: dishId, qty: 1 }] })
-      .expect(201)
-  ).body
+  await post(guest, `restaurants/${slug}/orders`)
+    .send({ type: 'dine-in', tableId: 1, note: '', payment: 'table', items: [{ id: dishId, qty: 1 }] })
+    .expect(400)
+  await post(guest, `restaurants/${slug}/orders`)
+    .send({ type: 'dine-in', tableId: 1, tableToken: rotated.token, note: '', payment: 'table', items: [{ id: dishId, qty: 1 }] })
+    .expect(400)
   await post(guest, `restaurants/${slug}/orders`)
     .send({ type: 'dine-in', tableToken: 'bad_token_123', note: '', payment: 'table', items: [{ id: dishId, qty: 1 }] })
     .expect(400)
 
   const orders = (await owner.get(`/api/restaurants/${slug}/state`)).body.orders
   assert.equal(orders.find((o) => o.id === byToken.id).tableId, 2)
-  assert.equal(orders.find((o) => o.id === byLegacy.id).tableId, 1)
 })
 
 test('Deleting a table refuses if open orders exist and preserves old order snapshots once deleted', async () => {

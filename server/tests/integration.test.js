@@ -111,7 +111,8 @@ test('Sessions, origin protection, role restrictions and logout', async () => {
   await a.get('/api/auth/me').expect(401)
 })
 test('The server prices dishes, prevents cross-user reads and enforces kitchen transitions', async () => {
-  const input = { type: 'dine-in', tableId: 1, note: '', payment: 'table', items: [{ id: 'spice-route-m1', qty: 2 }] }
+  const tableToken = (await owner.get('/api/restaurants/spice-route/tables').expect(200)).body.find((table) => table.number === 1).token
+  const input = { type: 'dine-in', tableId: 1, tableToken, note: '', payment: 'table', items: [{ id: 'spice-route-m1', qty: 2 }] }
   await post(alice, 'restaurants/spice-route/orders')
     .send({ ...input, total: 1 })
     .expect(400)
@@ -241,8 +242,9 @@ test('Navigation is allowlisted for each role', async () => {
 
 test('Takeaway orders need no table, duplicate lines are merged, and bad tables are rejected', async () => {
   const base = { note: '', payment: 'counter' }
-  await post(alice, 'restaurants/spice-route/orders').send({ ...base, type: 'dine-in', tableId: 99, items: [{ id: 'spice-route-m1', qty: 1 }] }).expect(400)
-  await post(alice, 'restaurants/spice-route/orders').send({ ...base, type: 'dine-in', items: [{ id: 'spice-route-m1', qty: 1 }] }).expect(400)
+  const tableToken = (await owner.get('/api/restaurants/spice-route/tables').expect(200)).body.find((table) => table.number === 1).token
+  await post(alice, 'restaurants/spice-route/orders').send({ ...base, type: 'dine-in', tableId: 99, tableToken, items: [{ id: 'spice-route-m1', qty: 1 }] }).expect(400)
+  await post(alice, 'restaurants/spice-route/orders').send({ ...base, type: 'dine-in', tableId: 1, items: [{ id: 'spice-route-m1', qty: 1 }] }).expect(400)
   const { body } = await post(alice, 'restaurants/spice-route/orders')
     .send({ ...base, type: 'takeaway', items: [{ id: 'spice-route-m8', qty: 1 }, { id: 'spice-route-m8', qty: 2 }] })
     .expect(201)

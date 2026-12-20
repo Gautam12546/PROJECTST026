@@ -13,13 +13,23 @@ export default function Payments() {
   const r = useRestaurant((s) => s.restaurant)
   const savePayments = useRestaurant((s) => s.savePayments)
   const removePayments = useRestaurant((s) => s.removePayments)
+  const savePaymentOptions = useRestaurant((s) => s.savePaymentOptions)
   const [form, setForm] = useState({ keyId: '', keySecret: '', webhookSecret: '' })
   const [errors, setErrors] = useState({})
   const [busy, setBusy] = useState(false)
+  const [counterBusy, setCounterBusy] = useState(false)
   const [ledger, setLedger] = useState({ entries: [], loading: true, error: '' })
   const connected = r.payments
   const webhookUrl = `${new URL(API_BASE_URL, window.location.origin).href}/billing/webhook/${r.slug}`
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }))
+  const toggleCounter = async () => {
+    if (counterBusy) return
+    setCounterBusy(true)
+    const enabled = r.counterPayments === false
+    const ok = await savePaymentOptions({ counterEnabled: enabled })
+    setCounterBusy(false)
+    if (ok) toast.success(enabled ? 'Pay at counter enabled' : 'Pay at counter disabled')
+  }
 
   useEffect(() => {
     if (DEMO_MODE || !r.slug) {
@@ -66,6 +76,23 @@ export default function Payments() {
       <PageHeader title="Online payments" text={`Let guests of ${r.name} pay from their phone. Money goes straight to your own Razorpay account and bank, never through us.`} />
       <div className="grid gap-6 lg:grid-cols-2">
         <section className="panel p-6">
+          <div className="flex items-start justify-between gap-4 border-b border-restro-border pb-5 mb-5">
+            <div>
+              <h2 className="font-display text-heading-md">Pay at counter</h2>
+              <p className="text-sm text-restro-text-secondary mt-1">Allow guests to place orders and pay your staff in person.</p>
+            </div>
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="accent-restro-gold"
+                checked={r.counterPayments !== false}
+                disabled={counterBusy}
+                onChange={toggleCounter}
+                aria-label="Enable pay at counter"
+              />
+              {counterBusy ? 'Saving…' : r.counterPayments !== false ? 'Enabled' : 'Disabled'}
+            </label>
+          </div>
           {connected ? (
             <>
               <p className="flex items-center gap-2 text-restro-success font-medium"><CheckCircle2 className="w-5 h-5" aria-hidden="true" /> Connected</p>

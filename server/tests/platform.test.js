@@ -132,6 +132,8 @@ test('Each restaurant has its own menu, tables and orders; owners cannot touch e
   await post(a, `restaurants/${sa}/menu`).send(dish({ category: 'Sushi' })).expect(400)
   const menuA = (await request(app).get(`/api/restaurants/${sa}/state`)).body.menu
   const menuB = (await request(app).get(`/api/restaurants/${sb}/state`)).body.menu
+  const tableTokenA = (await a.get(`/api/restaurants/${sa}/tables`)).body.find((table) => table.number === 2).token
+  const tableTokenB = (await b.get(`/api/restaurants/${sb}/tables`)).body.find((table) => table.number === 2).token
   assert.deepEqual(menuA.map((m) => m.name), ['Alpha curry'])
   assert.deepEqual(menuB.map((m) => m.name), ['Beta pasta'])
   await patch(b, `restaurants/${sb}/menu/${menuA[0].id}`).send({ price: 1 }).expect(404)
@@ -139,8 +141,8 @@ test('Each restaurant has its own menu, tables and orders; owners cannot touch e
   await patch(a, `restaurants/${sa}/menu/${menuA[0].id}`).send({ price: 160 }).expect(204)
 
   const diner = await who('hungry')
-  const order = { type: 'dine-in', tableId: 2, note: '', payment: 'table', items: [{ id: menuA[0].id, qty: 2 }] }
-  await post(diner, `restaurants/${sb}/orders`).send(order).expect(409) // A's dish is not on B's menu
+  const order = { type: 'dine-in', tableId: 2, tableToken: tableTokenA, note: '', payment: 'table', items: [{ id: menuA[0].id, qty: 2 }] }
+  await post(diner, `restaurants/${sb}/orders`).send({ ...order, tableToken: tableTokenB }).expect(409) // A's dish is not on B's menu
   const placed = (await post(diner, `restaurants/${sa}/orders`).send(order).expect(201)).body
   await post(diner, `restaurants/${sa}/orders`).send({ ...order, tableId: 99 }).expect(400)
   // Only the owner of A sees A's orders; B sees none; the diner sees their own across restaurants.
@@ -200,13 +202,13 @@ test('Owner staff invites are single-use, restaurant-scoped, permission-limited,
 
   await post(ownerA, `restaurants/${slugA}/menu`).send(dish({ name: 'Stocked curry', stock: 3 })).expect(201)
   const dishId = (await ownerA.get(`/api/restaurants/${slugA}/state`)).body.menu[0].id
-  const orderBody = { type: 'dine-in', tableId: 1, note: '', payment: 'counter', items: [{ id: dishId, qty: 1 }] }
+  const tablesA = (await ownerA.get(`/api/restaurants/${slugA}/tables`).expect(200)).body
+  const table1 = tablesA.find((t) => t.number === 1)
+  const orderBody = { type: 'dine-in', tableId: 1, tableToken: table1.token, note: '', payment: 'counter', items: [{ id: dishId, qty: 1 }] }
   const rejected = (await post(diner, `restaurants/${slugA}/orders`).send(orderBody).expect(201)).body
   await patch(ownerA, `restaurants/${slugA}/orders/${rejected.id}`).send({ status: 'cancelled' }).expect(204)
   assert.equal((await ownerA.get(`/api/restaurants/${slugA}/state`)).body.menu[0].stock, 3)
   const placed = (await post(diner, `restaurants/${slugA}/orders`).send(orderBody).expect(201)).body
-  const tablesA = (await ownerA.get(`/api/restaurants/${slugA}/tables`).expect(200)).body
-  const table1 = tablesA.find((t) => t.number === 1)
   const service = (await post(diner, `restaurants/${slugA}/table-service`).send({ tableToken: table1.token, type: 'waiter' }).expect(201)).body
 
   async function invite(role, name) {
@@ -458,6 +460,7 @@ test('Previously settled subscriptions migrate safely and cannot be extended by 
 
 test('Online order payments settle into the restaurant that took the order, using that restaurant’s own keys', async () => {
   const calls = []
+  const paymentProofs = new Map()
   let failNext = false
   const razorpayFor = (keyId, secret) => ({
     ping: async () => !secret.startsWith('wrong'),
@@ -466,6 +469,8 @@ test('Online order payments settle into the restaurant that took the order, usin
       calls.push({ keyId, ...o })
       return { id: `order_${keyId.slice(-4)}_${calls.length}` }
     },
+    fetchPayment: async (id) => paymentProofs.get(id),
+    capturePayment: async (id, amount) => ({ ...paymentProofs.get(id), amount, status: 'captured' }),
   })
   const papp = createApp(db, cfg, { razorpayFor })
   const KEYS = {
@@ -478,15 +483,17 @@ test('Online order payments settle into the restaurant that took the order, usin
     other = await who('payer2', 'customer', papp)
   const sa = await openShop(ownerA, 'Pay Alpha'),
     sb = await openShop(ownerB, 'Pay Beta')
+  const tableTokenA = (await ownerA.get(`/api/restaurants/${sa}/tables`).expect(200)).body.find((table) => table.number === 1).token
+  const tableTokenB = (await ownerB.get(`/api/restaurants/${sb}/tables`).expect(200)).body.find((table) => table.number === 1).token
   const dishOf = async (owner, slug) => {
     await post(owner, `restaurants/${slug}/menu`).send(dish({ price: 150 })).expect(201)
     return (await request(papp).get(`/api/restaurants/${slug}/state`)).body.menu[0].id
   }
   const [da, dbb] = [await dishOf(ownerA, sa), await dishOf(ownerB, sb)]
-  const order = (id, extra = {}) => ({ type: 'dine-in', tableId: 1, note: '', payment: 'online', items: [{ id, qty: 2 }], ...extra })
+  const order = (id, tableToken, extra = {}) => ({ type: 'dine-in', tableId: 1, tableToken, note: '', payment: 'online', items: [{ id, qty: 2 }], ...extra })
 
   // Not possible until the restaurant connects its own account.
-  await post(diner, `restaurants/${sa}/orders`).send(order(da)).expect(400)
+  await post(diner, `restaurants/${sa}/orders`).send(order(da, tableTokenA)).expect(400)
   assert.equal((await request(papp).get(`/api/restaurants/${sa}/state`)).body.restaurant.onlinePayments, false)
 
   // Connecting: format check, Razorpay's own check, ownership.
@@ -503,12 +510,13 @@ test('Online order payments settle into the restaurant that took the order, usin
   assert.deepEqual(ownerView.payments, { keyId: KEYS.A.keyId, mode: 'test', hasWebhook: true })
   const publicView = (await request(papp).get(`/api/restaurants/${sa}/state`)).body.restaurant
   assert.equal(publicView.onlinePayments, true)
+  assert.equal(publicView.counterPayments, true)
   assert.ok(!JSON.stringify(publicView).includes('rzp_'))
   assert.equal((await ownerB.get(`/api/restaurants/${sb}/state`)).body.restaurant.payments.mode, 'live')
 
   // Each order is created with the keys of the restaurant that took it.
-  const oa = (await post(diner, `restaurants/${sa}/orders`).send(order(da)).expect(201)).body
-  const ob = (await post(diner, `restaurants/${sb}/orders`).send(order(dbb)).expect(201)).body
+  const oa = (await post(diner, `restaurants/${sa}/orders`).send(order(da, tableTokenA)).expect(201)).body
+  const ob = (await post(diner, `restaurants/${sb}/orders`).send(order(dbb, tableTokenB)).expect(201)).body
   assert.equal(oa.payment.keyId, KEYS.A.keyId)
   assert.equal(ob.payment.keyId, KEYS.B.keyId)
   assert.equal((await diner.get('/api/me/overview')).body.orders.find((o) => o.id === oa.id).tableId, 1)
@@ -526,7 +534,19 @@ test('Online order payments settle into the restaurant that took the order, usin
   assert.equal(calls.length, 2)
 
   // Verification: a signature made with another restaurant's secret, or another guest, is rejected.
-  const verify = (who, slug, id, body) => post(who, `restaurants/${slug}/orders/${id}/pay/verify`).send(body)
+  const verify = (who, slug, id, body) => ({
+    expect: async (status) => {
+      const orderDoc = await db.collection('orders').findOne({ id })
+      paymentProofs.set(body.paymentId, {
+        id: body.paymentId,
+        order_id: orderDoc.gatewayOrderId,
+        amount: orderDoc.total * 100,
+        currency: 'INR',
+        status: 'captured',
+      })
+      return post(who, `restaurants/${slug}/orders/${id}/pay/verify`).send(body).expect(status)
+    },
+  })
   const sigA = hmac(KEYS.A.keySecret, `${oa.payment.orderId}|pay_A1`)
   await verify(diner, sa, oa.id, { paymentId: 'pay_A1', signature: hmac(KEYS.B.keySecret, `${oa.payment.orderId}|pay_A1`) }).expect(400)
   await verify(other, sa, oa.id, { paymentId: 'pay_A1', signature: sigA }).expect(404)
@@ -549,8 +569,8 @@ test('Online order payments settle into the restaurant that took the order, usin
   await patch(diner, `restaurants/${sb}/orders/${ob.id}`).send({ status: 'cancelled' }).expect(409)
 
   // Webhook: the restaurant's own secret only, and only for the full amount.
-  const oc = (await post(diner, `restaurants/${sa}/orders`).send(order(da)).expect(201)).body
-  const event = (amount, orderId = oc.payment.orderId) => JSON.stringify({ event: 'payment.captured', payload: { payment: { entity: { id: 'pay_W', order_id: orderId, amount } } } })
+  const oc = (await post(diner, `restaurants/${sa}/orders`).send(order(da, tableTokenA)).expect(201)).body
+  const event = (amount, orderId = oc.payment.orderId) => JSON.stringify({ event: 'payment.captured', payload: { payment: { entity: { id: 'pay_W', order_id: orderId, amount, currency: 'INR', status: 'captured' } } } })
   const hook = (slug, raw, secret) => request(papp).post(`/api/billing/webhook/${slug}`).set('Content-Type', 'application/json').set('X-Razorpay-Signature', hmac(secret, raw)).send(raw)
   const status = async () => (await ownerA.get(`/api/restaurants/${sa}/state`)).body.orders.find((o) => o.id === oc.id)?.status
   await hook(sa, event(30000), 'hook-secret-B').expect(400)
@@ -565,26 +585,35 @@ test('Online order payments settle into the restaurant that took the order, usin
   // A payment service outage leaves no half-created order behind.
   failNext = true
   const before = (await diner.get('/api/me/overview')).body.orders.length
-  await post(diner, `restaurants/${sa}/orders`).send(order(da)).expect(502)
+  await post(diner, `restaurants/${sa}/orders`).send(order(da, tableTokenA)).expect(502)
   failNext = false
   assert.equal((await diner.get('/api/me/overview')).body.orders.length, before)
 
   // Disconnecting turns online payment off again.
   await del(ownerA, `restaurants/${sa}/payments`).expect(204)
   assert.equal((await request(papp).get(`/api/restaurants/${sa}/state`)).body.restaurant.onlinePayments, false)
-  await post(diner, `restaurants/${sa}/orders`).send(order(da)).expect(400)
-  // Cash and counter orders are untouched by all of this.
-  await post(diner, `restaurants/${sa}/orders`).send(order(da, { payment: 'counter' })).expect(201)
+  await post(diner, `restaurants/${sa}/orders`).send(order(da, tableTokenA)).expect(400)
+  await put(ownerA, `restaurants/${sa}/payments/options`).send({ counterEnabled: false }).expect(204)
+  assert.equal((await request(papp).get(`/api/restaurants/${sa}/state`)).body.restaurant.counterPayments, false)
+  await post(diner, `restaurants/${sa}/orders`).send(order(da, tableTokenA, { payment: 'counter' })).expect(400)
+  await put(ownerA, `restaurants/${sa}/payments/options`).send({ counterEnabled: true }).expect(204)
+  const cash = (await post(diner, `restaurants/${sa}/orders`).send(order(da, tableTokenA, { payment: 'counter' })).expect(201)).body
+  assert.equal((await db.collection('orders').findOne({ id: cash.id })).paymentStatus, 'pending')
+  await patch(ownerA, `restaurants/${sa}/orders/${cash.id}/payment`).send({}).expect(200)
+  assert.equal((await db.collection('orders').findOne({ id: cash.id })).paymentStatus, 'paid')
 })
 
 test('Guest checkout persists isolated sessions and tracking tokens across cash and Razorpay orders', async () => {
   const created = []
+  const paymentProofs = new Map()
   const razorpayFor = (keyId) => ({
     ping: async () => true,
     createOrder: async (o) => {
       created.push({ keyId, ...o })
       return { id: `guest_order_${created.length}` }
     },
+    fetchPayment: async (id) => paymentProofs.get(id),
+    capturePayment: async (id, amount) => ({ ...paymentProofs.get(id), amount, status: 'captured' }),
   })
   const gapp = createApp(db, cfg, { razorpayFor })
   const owner = await who('guestowner', 'owner', gapp)
@@ -601,6 +630,8 @@ test('Guest checkout persists isolated sessions and tracking tokens across cash 
   await post(ownerB, `restaurants/${slugB}/menu`).send(dish({ price: 120 })).expect(201)
   const menuId = (await owner.get(`/api/restaurants/${slug}/state`)).body.menu[0].id
   const menuIdB = (await ownerB.get(`/api/restaurants/${slugB}/state`)).body.menu[0].id
+  const tableToken = (await owner.get(`/api/restaurants/${slug}/tables`)).body.find((table) => table.number === 1).token
+  const tableTokenB = (await ownerB.get(`/api/restaurants/${slugB}/tables`)).body.find((table) => table.number === 1).token
   const first = request.agent(gapp)
   const second = request.agent(gapp)
   const firstSession = await post(first, 'auth/guest-session').send({}).expect(200)
@@ -615,9 +646,10 @@ test('Guest checkout persists isolated sessions and tracking tokens across cash 
   const secondGuestId = (await post(second, 'auth/guest-session').send({}).expect(200)).body.guest.id
   assert.notEqual(firstGuestId, secondGuestId)
 
-  const orderBody = (payment, customerName, id = menuId) => ({
+  const orderBody = (payment, customerName, id = menuId, token = tableToken) => ({
     type: 'dine-in',
     tableId: 1,
+    tableToken: token,
     payment,
     customerName,
     items: [{ id, qty: 1 }],
@@ -628,7 +660,7 @@ test('Guest checkout persists isolated sessions and tracking tokens across cash 
   const firstOrder = (await post(first, `restaurants/${slug}/orders`).send(orderBody('counter', 'Guest One')).expect(201)).body
   const secondOrder = (await post(second, `restaurants/${slug}/orders`).send(orderBody('counter', 'Guest Two')).expect(201)).body
   const onlineOrder = (await post(first, `restaurants/${slug}/orders`).send(orderBody('online', 'Guest One')).expect(201)).body
-  const onlineOrderB = (await post(first, `restaurants/${slugB}/orders`).send(orderBody('online', 'Guest One', menuIdB)).expect(201)).body
+  const onlineOrderB = (await post(first, `restaurants/${slugB}/orders`).send(orderBody('online', 'Guest One', menuIdB, tableTokenB)).expect(201)).body
   assert.match(firstOrder.id, /^[\da-f-]{36}$/i)
   assert.equal(firstOrder.trackingToken.length, 64)
   assert.notEqual(firstOrder.trackingToken, secondOrder.trackingToken)
@@ -682,6 +714,13 @@ test('Guest checkout persists isolated sessions and tracking tokens across cash 
     .set('X-Order-Tracking-Token', onlineOrder.trackingToken)
     .send({ paymentId: 'guest_payment_1', signature })
     .expect(404)
+  paymentProofs.set('guest_payment_1', {
+    id: 'guest_payment_1',
+    order_id: onlineOrder.payment.orderId,
+    amount: 8500,
+    currency: 'INR',
+    status: 'captured',
+  })
   await post(first, `restaurants/${slug}/orders/${onlineOrder.id}/pay/verify`)
     .set('X-Order-Tracking-Token', onlineOrder.trackingToken)
     .send({ paymentId: 'guest_payment_1', signature })
@@ -700,6 +739,13 @@ test('Guest checkout persists isolated sessions and tracking tokens across cash 
     .set('X-Order-Tracking-Token', onlineOrderB.trackingToken)
     .send({ paymentId: 'guest_payment_B', signature: hmac(keySecret, `${correctCheckoutB.body.orderId}|guest_payment_B`) })
     .expect(400)
+  paymentProofs.set('guest_payment_B', {
+    id: 'guest_payment_B',
+    order_id: onlineOrderB.payment.orderId,
+    amount: 12000,
+    currency: 'INR',
+    status: 'captured',
+  })
   await post(first, `restaurants/${slugB}/orders/${onlineOrderB.id}/pay/verify`)
     .set('X-Order-Tracking-Token', onlineOrderB.trackingToken)
     .send({ paymentId: 'guest_payment_B', signature: hmac(keySecretB, `${correctCheckoutB.body.orderId}|guest_payment_B`) })

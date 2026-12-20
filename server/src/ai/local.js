@@ -337,7 +337,9 @@ function menuAnswer(m, q, menu, add, shop, loose = false) {
     const noPrice = matchMenu(menu, { ...q, max: null, min: null })
     if ((q.max !== null || q.min !== null) && noPrice.length) {
       const near = [...noPrice].sort((a, b) => (q.max !== null ? a.price - b.price : b.price - a.price))[0]
-      const id = add('Current menu', line(near).replace(/^- /, '').replace(/\*\*/g, ''))
+      const id = add('Current menu', line(near).replace(/^- /, '').replace(/\*\*/g, ''), {
+        items: [{ id: near.id, name: near.name, price: near.price, prep: near.prep }],
+      })
       return `Nothing on the menu matches ${scope}. The closest is **${near.name}** at ${inr(near.price)}. [${id}]${note}`
     }
     return `I couldn’t find a dish matching ${scope || q.dishTerms.join(' ')} on ${shop.name}’s menu. Try asking for the full menu or another category.`
@@ -348,7 +350,9 @@ function menuAnswer(m, q, menu, add, shop, loose = false) {
     const by = new Map()
     for (const i of menu) by.set(i.category, [...(by.get(i.category) || []), i])
     const lines = [...by].map(([c, list]) => `- **${c}** (${list.length}): ${list.slice(0, 4).map((i) => `${i.name} ${inr(i.price)}`).join(', ')}${list.length > 4 ? ', …' : ''}`)
-    const id = add('Current menu', [...by].map(([c, list]) => `${c}: ${list.map((i) => `${i.name} ${inr(i.price)}`).join(', ')}`).join('\n'))
+    const id = add('Current menu', [...by].map(([c, list]) => `${c}: ${list.map((i) => `${i.name} ${inr(i.price)}`).join(', ')}`).join('\n'), {
+      items: menu.slice(0, 5).map(({ id: itemId, name, price, prep }) => ({ id: itemId, name, price, prep })),
+    })
     return `${shop.name} serves ${menu.length} dishes. Ask for a category, a diet (vegetarian, Jain, vegan) or a budget to narrow it down:\n\n${lines.join('\n')} [${id}]`
   }
 
@@ -362,13 +366,17 @@ function menuAnswer(m, q, menu, add, shop, loose = false) {
       items = exact.filter((i) => words(i.name).length === longest)
     }
     const top = items.slice(0, 4)
-    const id = add('Current menu', top.map((i) => `${i.name} — ${inr(i.price)}${i.prep ? ', about ' + i.prep + ' min' : ''}`).join('\n'))
+    const id = add('Current menu', top.map((i) => `${i.name} — ${inr(i.price)}${i.prep ? ', about ' + i.prep + ' min' : ''}`).join('\n'), {
+      items: top.map(({ id: itemId, name, price, prep }) => ({ id: itemId, name, price, prep })),
+    })
     const text = top.map((i) => `- **${i.name}** — ${inr(i.price)}${i.prep ? ' · about ' + i.prep + ' min to prepare' : ''}`).join('\n')
     return `${text} [${id}]${note}`
   }
 
   const shown = items.slice(0, compare ? 6 : recommend && !scope0 ? 5 : 8)
-  const id = add('Current menu', shown.map((i) => `${i.name} — ${inr(i.price)} (${i.category}${i.tags.length ? ', ' + i.tags.join(', ') : ''})`).join('\n'))
+  const id = add('Current menu', shown.map((i) => `${i.name} — ${inr(i.price)} (${i.category}${i.tags.length ? ', ' + i.tags.join(', ') : ''})`).join('\n'), {
+    items: shown.map(({ id: itemId, name, price, prep }) => ({ id: itemId, name, price, prep })),
+  })
   const more = items.length - shown.length
   const scope = describeFilters(q)
   if (compare && shown.length > 1) {

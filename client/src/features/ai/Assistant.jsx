@@ -30,17 +30,22 @@ export default function Assistant() {
   const [error, setError] = useState(''),
     [conversationId, setId] = useState(null),
     [archive, setArchive] = useState(null)
+  const [paymentOpen, setPaymentOpen] = useState(false)
   const active = useRef(null),
     input = useRef(null),
     trigger = useRef(null),
-    feed = useRef(null)
+    feed = useRef(null),
+    touchStartY = useRef(null)
   const full = pathname === '/ai-assistant',
     visible = full || open,
     page = category(pathname)
   const guestDining = !user && guestSession && getGuestDiningContext()
-  const canChat = DEMO_MODE || !!user || Boolean(guestDining)
+  const restaurantSlug = shopFor(pathname)
+  const guestChat = !user && guestSession && Boolean(restaurantSlug)
+  const canChat = DEMO_MODE || !!user || Boolean(guestChat)
   const cartSize = useRestaurant((s) => Object.keys(s.cart.items).length)
   const cart = useRestaurant((s) => s.cart)
+  const restaurantName = useRestaurant((s) => s.restaurant.name)
   useEffect(() => {
     setMount(full ? document.getElementById('assistant-page') : null)
     if (full) setOpen(false)
@@ -53,8 +58,17 @@ export default function Assistant() {
       input.current?.focus()
     }
     window.addEventListener('restro:ask', show)
+    const paymentStart = () => {
+      setPaymentOpen(true)
+      setOpen(false)
+    }
+    const paymentEnd = () => setPaymentOpen(false)
+    window.addEventListener('restro:payment-open', paymentStart)
+    window.addEventListener('restro:payment-close', paymentEnd)
     return () => {
       window.removeEventListener('restro:ask', show)
+      window.removeEventListener('restro:payment-open', paymentStart)
+      window.removeEventListener('restro:payment-close', paymentEnd)
       active.current?.abort()
     }
   }, [])
@@ -127,8 +141,13 @@ export default function Assistant() {
         {
           message,
           page,
-          slug: shopFor(pathname),
-          tableId: guestDining?.tableId || cart.tableId || undefined,
+          slug: restaurantSlug,
+          tableId:
+            guestDining?.slug === restaurantSlug
+              ? guestDining.tableId
+              : cart.slug === restaurantSlug
+                ? cart.tableId || undefined
+                : undefined,
           conversationId: conversationId || undefined,
         },
         controller.signal,
@@ -157,18 +176,26 @@ export default function Assistant() {
         if (e.key === 'Escape' && !full && !e.defaultPrevented && !e.target.closest('dialog')) close()
       }}
     >
-      <header className="assistant-head">
+      <header
+        className="assistant-head"
+        onTouchStart={(e) => { touchStartY.current = e.touches[0]?.clientY ?? null }}
+        onTouchEnd={(e) => {
+          const endY = e.changedTouches[0]?.clientY
+          if (touchStartY.current != null && endY != null && endY - touchStartY.current > 80) close()
+          touchStartY.current = null
+        }}
+      >
         <span className="assistant-mark">
           <Sparkles size={19} />
         </span>
         <div className="flex-1 min-w-0">
           {full ? (
-            <h1 className="font-display font-semibold text-base">Restro assistant</h1>
+            <h1 className="font-display font-semibold text-base">Ask Restro</h1>
           ) : (
-            <h2 className="font-display font-semibold text-base">Restro assistant</h2>
+            <h2 className="font-display font-semibold text-base">Ask Restro</h2>
           )}
           <p className="text-xs text-restro-text-secondary">
-            {DEMO_MODE ? 'Demo · menu matching' : 'Menu, orders and policies'}
+            {guestChat ? restaurantName : DEMO_MODE ? 'Demo · menu matching' : 'Menu, orders and policies'}
           </p>
         </div>
         {canChat && user && !DEMO_MODE && (
@@ -251,6 +278,13 @@ export default function Assistant() {
               <Message key={turn.id} turn={turn} conversationId={conversationId} />
             ))}
           </Suspense>
+        ) : guestChat && turns.length === 0 ? (
+          <div className="ai-welcome">
+            <span className="assistant-mark"><Sparkles size={23} /></span>
+            <h2 className="text-heading-lg font-display mt-4">Hi! I’m your food assistant.</h2>
+            <p className="text-sm text-restro-text-secondary mt-1 mb-5">What would you like to eat today?</p>
+            <Starters page="menu" guest onAsk={submit} />
+          </div>
         ) : (
           <Starters page={page} demo={DEMO_MODE} onAsk={submit} />
         )}
@@ -312,12 +346,13 @@ export default function Assistant() {
   return (
     <>
       {open && panel}
-      <button
+      {!paymentOpen && <button
         ref={trigger}
         className={
           'assistant-toggle print:hidden ' +
-          (guestDining ? 'hidden ' : '') +
+          (guestChat || guestDining ? 'guest ' : '') +
           (cartSize && page === 'menu' ? 'above-cart ' : '') +
+          (page === 'cart' ? 'checkout-page ' : '') +
           (open ? 'hidden' : '')
         }
         aria-label="Open AI assistant"
@@ -325,8 +360,7 @@ export default function Assistant() {
         onClick={() => setOpen(true)}
       >
         <Sparkles size={21} />
-        <span className="hidden sm:inline">Ask Restro</span>
-      </button>
+      </button>}
     </>
   )
 }

@@ -1,8 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Minus, Plus, Search, Clock3, Armchair, ShoppingBag, Sparkles } from 'lucide-react'
+import { Minus, Plus, Search, Clock3, Armchair, ShoppingBag } from 'lucide-react'
 import Plate from '@components/ui/Plate'
-import AskMenu from './AskMenu'
 import TableServices from './TableServices'
 import { useRestaurant, cartLines } from '@features/store'
 import { inr, longDate } from '@utils/format'
@@ -234,16 +233,6 @@ export default function MenuView({ tableId, tableToken = null }) {
       </header>
       {tableId && <TableServices tableId={tableId} tableToken={activeToken} />}
       <MenuBrowser showFilters />
-      <section className="mt-20 grid gap-8 lg:grid-cols-[2fr_3fr] items-center panel p-6 sm:p-10">
-        <div>
-          <p className="eyebrow"><Sparkles size={14} aria-hidden="true" /> Not sure?</p>
-          <h2 className="font-display text-display-sm mt-3">Ask in your own words</h2>
-          <p className="text-restro-text-secondary mt-3 max-w-md">
-            Tell us your budget, your diet or your mood. Suggestions come only from dishes that are available right now.
-          </p>
-        </div>
-        <AskMenu />
-      </section>
       <CartBar />
     </div>
   )

@@ -14,7 +14,7 @@ export default function Cart() {
   if (!lines.length) return <EmptyState title="Your cart is empty" text="Add a few dishes and they will wait here." to={menuPath} action="Open the menu" />
   return (
     <>
-      <PageHeader title="Cart" text={cart.type === 'takeaway' ? 'For takeaway' : cart.tableId ? `For table ${cart.tableId}` : 'You can choose your table at checkout.'} />
+      <PageHeader title="Cart" text={cart.type === 'takeaway' ? 'For takeaway' : cart.tableToken ? `Dine in · Table ${cart.tableId} (automatically detected)` : 'Scan a table QR code to dine in, or choose takeaway at checkout.'} />
       <ul className="panel divide-y divide-restro-border">
         {lines.map((l) => (
           <li key={l.id} className="p-4 flex flex-wrap items-center gap-4">

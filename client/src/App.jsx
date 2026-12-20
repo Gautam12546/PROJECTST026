@@ -266,7 +266,7 @@ function App() {
         </Suspense>
       </ErrorBoundary>
       {assistantAllowed && (
-        <ErrorBoundary key={'chat-' + identity}>
+        <ErrorBoundary key={'chat-' + identity + '-' + (slug || 'platform')}>
           <Assistant />
         </ErrorBoundary>
       )}

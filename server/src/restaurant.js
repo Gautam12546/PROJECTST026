@@ -552,19 +552,18 @@ export function restaurant(db, cfg, adapters = {}) {
     const input = orderSchema.parse(req.body)
     if (!req.user && !input.customerName) fail(400, 'Enter your name to place a guest order.')
     if (input.payment === 'online' && !shop.payments?.keyId) fail(400, 'This restaurant does not accept online payment.')
+    if (input.payment !== 'online' && shop.paymentOptions?.counterEnabled === false)
+      fail(400, 'This restaurant is not accepting pay-at-counter orders.')
     let resolvedTableId = null
     if (input.type === 'dine-in') {
       const shopTables = await ensureShopTables(db, shop)
       if (input.tableToken) {
         const byToken = shopTables.find((t) => t.token === input.tableToken && t.isActive !== false)
         if (!byToken) fail(400, 'Invalid table QR code.')
+        if (input.tableId != null && input.tableId !== byToken.number) fail(400, 'The selected table does not match this QR code.')
         resolvedTableId = byToken.number
-      } else if (input.tableId != null) {
-        const byNumber = shopTables.find((t) => t.number === input.tableId && t.isActive !== false)
-        if (!byNumber) fail(400, 'Choose a valid table.')
-        resolvedTableId = byNumber.number
       } else {
-        fail(400, 'Choose a valid table.')
+        fail(400, 'Scan a valid table QR code before placing a dine-in order.')
       }
     }
     const { tableToken: _tt, ...orderInput } = input
@@ -596,7 +595,7 @@ export function restaurant(db, cfg, adapters = {}) {
       createdAt: Date.now(),
       // An online order reaches the kitchen only after the guest's payment is confirmed.
       status: input.payment === 'online' ? 'pending_payment' : 'placed',
-      ...(input.payment === 'online' ? { paymentStatus: 'unpaid' } : {}),
+      paymentStatus: input.payment === 'online' ? 'unpaid' : 'pending',
       total: lines.reduce((n, l) => n + l.qty * l.price, 0),
     }
     try {

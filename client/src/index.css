@@ -188,11 +188,14 @@
   .theme-switch { @apply border bg-restro-bg-card; }
 
   .assistant-toggle {
-    @apply fixed z-50 bottom-5 right-5 items-center gap-2 p-4 sm:py-3 sm:px-5 rounded-full text-restro-on-brand font-medium shadow-gold transition-transform hover:-translate-y-1;
+    @apply fixed z-50 bottom-5 right-5 grid place-items-center w-14 h-14 p-0 rounded-full text-restro-on-brand shadow-gold transition-transform hover:-translate-y-1;
     background: linear-gradient(180deg, rgb(var(--brand-hi)), rgb(var(--brand)));
+    animation: assistantPulse 3.2s ease-in-out infinite;
   }
-  .assistant-toggle:not(.hidden) { display: flex; }
   .assistant-toggle.above-cart { bottom: 5.75rem; }
+  .assistant-toggle.guest { bottom: calc(4.5rem + env(safe-area-inset-bottom)); }
+  .assistant-toggle.guest.above-cart { bottom: calc(8rem + env(safe-area-inset-bottom)); }
+  .assistant-toggle.checkout-page { bottom: calc(4.5rem + env(safe-area-inset-bottom)); }
   .assistant { @apply bg-restro-bg-card border border-restro-border flex flex-col overflow-hidden rounded-3xl; }
   .assistant.floating {
     position: fixed;
@@ -205,8 +208,13 @@
     animation: scaleIn 0.18s ease-out;
     transform-origin: bottom right;
   }
+  .assistant.floating.guest {
+    bottom: calc(4.5rem + env(safe-area-inset-bottom));
+    height: min(665px, calc(100dvh - 5.5rem - env(safe-area-inset-bottom)));
+  }
   .assistant.expanded { height: clamp(420px, calc(100dvh - 150px), 960px); box-shadow: var(--lift); }
   .assistant-head { @apply p-4 flex items-center gap-1 border-b; }
+  .assistant.floating.guest .assistant-head { touch-action: pan-y; }
   .assistant-mark { @apply inline-grid place-items-center bg-restro-gold/10 text-restro-gold rounded-2xl w-11 h-11 shrink-0; }
   .assistant-head .assistant-mark { @apply mr-2 w-10 h-10; }
   .assistant-feed { @apply overflow-y-auto flex-1 min-h-0 p-5; overscroll-behavior: contain; scrollbar-width: thin; overflow-wrap: anywhere; }
@@ -234,11 +242,22 @@
   .restro-dialog::backdrop { background: rgb(8 6 4 / 0.6); backdrop-filter: blur(4px); }
   @media (max-width: 560px) {
     .assistant.floating { inset: auto 0 0; width: 100%; height: calc(100dvh - 12px); border-radius: 20px 20px 0 0; padding-bottom: env(safe-area-inset-bottom); }
+    .assistant.floating.guest { height: min(88dvh, calc(100dvh - env(safe-area-inset-top))); padding-bottom: env(safe-area-inset-bottom); }
     .assistant-head { padding: 12px 9px; }
-    .assistant-head .assistant-mark { display: none; }
+    .assistant-head .assistant-mark { display: inline-grid; }
     .assistant-head h2 { font-size: 1.05rem; }
     .assistant-head p { font-size: 0.72rem; }
     .assistant.expanded { height: calc(100dvh - 110px); }
     .assistant-toggle { right: 14px; bottom: max(14px, env(safe-area-inset-bottom)); }
+    .assistant-toggle.guest { bottom: calc(4.5rem + env(safe-area-inset-bottom)); }
+    .assistant-toggle.guest.above-cart { bottom: calc(8rem + env(safe-area-inset-bottom)); }
+  }
+  @keyframes assistantPulse {
+    0%, 100% { box-shadow: 0 8px 26px rgb(var(--brand) / 0.2); }
+    50% { box-shadow: 0 8px 32px rgb(var(--brand) / 0.42); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .assistant-toggle { animation: none; }
+    .assistant.floating { animation: none; }
   }
 }

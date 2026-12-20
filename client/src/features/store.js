@@ -100,7 +100,8 @@ export const useRestaurant = !DEMO_MODE
               }),
             setTable: (tableId, tableToken = null) => set((s) => ({ cart: { ...s.cart, slug: s.slug, tableId, tableToken, type: 'dine-in' } })),
             setOrderType: (type) =>
-              set((s) => ({ cart: { ...s.cart, slug: s.slug, type, tableId: type === 'takeaway' ? null : s.cart.tableId, tableToken: type === 'takeaway' ? null : s.cart.tableToken } })),
+              set((s) => ({ cart: { ...s.cart, slug: s.slug, type } })),
+            clearCart: () => set((s) => ({ cart: freshCart(s.slug) })),
 
             placeOrder: ({ type = 'dine-in', tableId, note = '', payment, customerId, customerName, customerPhone, guestSessionId }) => {
               const { cart, menu, restaurant } = get()
@@ -146,7 +147,7 @@ export const useRestaurant = !DEMO_MODE
                 }),
                 orders: [order, ...all.orders],
               }))
-              set({ cart: freshCart(restaurant.slug) })
+              if (payment !== 'online') set({ cart: freshCart(restaurant.slug) })
               return order
             },
             // Online payment is simulated here; live mode uses the restaurant's own Razorpay keys.
@@ -166,6 +167,10 @@ export const useRestaurant = !DEMO_MODE
               })
               return true
             },
+            savePaymentOptions: async ({ counterEnabled }) => {
+              editShop({ counterPayments: counterEnabled })
+              return true
+            },
             setStatus: (id, status) =>
               edit((all) => {
                 const target = all.orders.find((o) => o.id === id)
@@ -183,6 +188,15 @@ export const useRestaurant = !DEMO_MODE
                   orders: all.orders.map((o) => (o.id === id ? { ...o, status } : o)),
                 }
               }),
+            markOrderPaid: (id) =>
+              edit((all) => ({
+                ...all,
+                orders: all.orders.map((order) =>
+                  order.id === id && order.payment !== 'online'
+                    ? { ...order, paymentStatus: 'paid', paidAt: Date.now() }
+                    : order,
+                ),
+              })),
             rateOrder: (id, rating, review = '') =>
               edit((all) => ({
                 ...all,

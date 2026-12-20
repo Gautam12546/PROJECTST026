@@ -5,7 +5,7 @@ import { gatewayFor, checkoutSignatureOk, hmac, safeEqual } from './billing.js'
 import { seal, unseal } from './secrets.js'
 import { inr } from './notify.js'
 import { expirePendingOrders } from './stock.js'
-import { manage, requireActiveSubscription, shopLoader } from './tenant.js'
+import { manage, requireActiveSubscription, requireShopPermission, shopLoader } from './tenant.js'
 import { guestOrderAuthorized, orderActorFilter } from './guest.js'
 
 /**
@@ -43,6 +43,35 @@ export async function startCheckout(db, cfg, adapters, shop, order) {
       .updateOne({ id: order.id, restaurantId: shop._id, status: 'pending_payment' }, { $set: { gatewayOrderId } })
   }
   return { mode: 'razorpay', keyId: keys.keyId, orderId: gatewayOrderId, amount, currency: 'INR' }
+}
+
+async function verifyCapturedPayment(adapters, keys, order, paymentId) {
+  const gateway = gatewayFor(adapters, keys.keyId, keys.keySecret)
+  if (!gateway.fetchPayment) fail(502, 'Payment verification is unavailable. Please retry shortly.')
+  let payment
+  try {
+    payment = await gateway.fetchPayment(paymentId)
+    if (
+      payment.status === 'authorized' &&
+      payment.order_id === order.gatewayOrderId &&
+      payment.amount === order.total * 100 &&
+      payment.currency === 'INR'
+    ) {
+      if (!gateway.capturePayment) fail(502, 'Payment capture is unavailable. Please retry shortly.')
+      payment = await gateway.capturePayment(paymentId, order.total * 100)
+    }
+  } catch {
+    fail(502, 'Payment verification is delayed. Your order is safe; please retry shortly.')
+  }
+  if (
+    payment?.id !== paymentId ||
+    payment.order_id !== order.gatewayOrderId ||
+    payment.amount !== order.total * 100 ||
+    payment.currency !== 'INR' ||
+    payment.status !== 'captured'
+  )
+    fail(400, 'Payment is not captured for this order.')
+  return payment
 }
 
 /** Moves an order from "awaiting payment" to "placed" exactly once. */
@@ -129,10 +158,14 @@ export function paymentsRouter(db, cfg, adapters = {}) {
     const given = req.headers['x-razorpay-signature']
     if (!req.rawBody || !safeEqual(hmac(unseal(cfg, shop.payments.webhookSealed), req.rawBody), given)) return res.sendStatus(400)
     const entity = req.body?.payload?.payment?.entity
-    if (['payment.captured', 'order.paid'].includes(req.body?.event) && entity?.order_id) {
+    if (req.body?.event === 'payment.captured' && entity?.order_id) {
       const order = await orders.findOne({ restaurantId: shop._id, gatewayOrderId: entity.order_id })
-      // Only an exact payment for the full amount confirms the order.
-      if (order && entity.amount === order.total * 100)
+      if (
+        order &&
+        entity.status === 'captured' &&
+        entity.amount === order.total * 100 &&
+        entity.currency === 'INR'
+      )
         await settleOrder(db, { id: order.id, restaurantId: shop._id }, entity.id, adapters)
     }
     res.sendStatus(200)
@@ -160,6 +193,11 @@ export function paymentsRouter(db, cfg, adapters = {}) {
     await shops.updateOne({ _id: req.shop._id }, { $set: { payments } })
     res.sendStatus(204)
   })
+  shop.put('/payments/options', manage, requireActiveSubscription, async (req, res) => {
+    const { counterEnabled } = z.object({ counterEnabled: z.boolean() }).strict().parse(req.body)
+    await shops.updateOne({ _id: req.shop._id }, { $set: { 'paymentOptions.counterEnabled': counterEnabled } })
+    res.sendStatus(204)
+  })
   shop.delete('/payments', manage, requireActiveSubscription, async (req, res) => {
     await shops.updateOne({ _id: req.shop._id }, { $unset: { payments: '' } })
     res.sendStatus(204)
@@ -178,6 +216,30 @@ export function paymentsRouter(db, cfg, adapters = {}) {
     res.json({ entries })
   })
 
+  shop.patch('/orders/:id/payment', requireShopPermission('orders.payment'), async (req, res) => {
+    z.object({}).strict().parse(req.body)
+    const orderId = id.parse(req.params.id)
+    const updatedResult = await orders.findOneAndUpdate(
+      {
+        id: orderId,
+        restaurantId: req.shop._id,
+        payment: { $in: ['counter', 'table'] },
+        status: { $in: ['placed', 'preparing', 'ready', 'served'] },
+        paymentStatus: { $ne: 'paid' },
+      },
+      { $set: { paymentStatus: 'paid', paidAt: Date.now() } },
+      { returnDocument: 'after' },
+    )
+    const updated = updatedResult?.value ?? updatedResult
+    if (!updated) {
+      const current = await orders.findOne({ id: orderId, restaurantId: req.shop._id })
+      if (current?.paymentStatus === 'paid') return res.json({ paid: true })
+      fail(409, 'This order cannot be marked paid.')
+    }
+    adapters.hub?.emitOrder(updated, 'updated')
+    res.json({ paid: true })
+  })
+
   // Guest: start (or restart) payment for their own unpaid online order.
   const mine = async (req) => {
     if (!req.user && !req.guestSession) fail(401, 'Sign in or start a guest session to continue.')
@@ -190,9 +252,36 @@ export function paymentsRouter(db, cfg, adapters = {}) {
     if (!order || (!req.user && !guestOrderAuthorized(req, order))) fail(404, 'Order not found.')
     return order
   }
+  const reconcileOrder = async (shop, order) => {
+    const keys = keysOf(cfg, shop)
+    if (!keys || !order.gatewayOrderId) return null
+    const gateway = gatewayFor(adapters, keys.keyId, keys.keySecret)
+    if (!gateway.fetchOrderPayments) return null
+    let response
+    try {
+      response = await gateway.fetchOrderPayments(order.gatewayOrderId)
+    } catch {
+      fail(503, 'Payment confirmation is being checked. Please retry shortly before making another payment.')
+    }
+    const payments = Array.isArray(response) ? response : response.items || []
+    for (const payment of payments) {
+      if (
+        payment.order_id !== order.gatewayOrderId ||
+        payment.amount !== order.total * 100 ||
+        payment.currency !== 'INR' ||
+        !['authorized', 'captured'].includes(payment.status)
+      )
+        continue
+      await verifyCapturedPayment(adapters, keys, order, payment.id)
+      return settleOrder(db, { id: order.id, restaurantId: shop._id }, payment.id, adapters)
+    }
+    return null
+  }
   shop.post('/orders/:id/pay', async (req, res) => {
     const order = await mine(req)
     if (order.status !== 'pending_payment') fail(409, 'This order is not waiting for payment.')
+    const reconciled = await reconcileOrder(req.shop, order)
+    if (reconciled) return res.json({ paid: true, status: 'placed' })
     res.json(await startCheckout(db, cfg, adapters, req.shop, order))
   })
   shop.post('/orders/:id/pay/verify', async (req, res) => {
@@ -205,6 +294,7 @@ export function paymentsRouter(db, cfg, adapters = {}) {
     const keys = keysOf(cfg, req.shop)
     if (!keys || !order.gatewayOrderId || !checkoutSignatureOk(keys.keySecret, order.gatewayOrderId, b.paymentId, b.signature))
       fail(400, 'Payment could not be verified. If money was deducted it will be confirmed shortly.')
+    await verifyCapturedPayment(adapters, keys, order, b.paymentId)
     const settled = await settleOrder(db, { id: order.id, restaurantId: req.shop._id }, b.paymentId, adapters)
     if (!settled) fail(409, 'This order is no longer waiting for payment.')
     res.json({ status: 'placed', paid: true })

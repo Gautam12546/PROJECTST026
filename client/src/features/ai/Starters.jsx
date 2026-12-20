@@ -31,9 +31,19 @@ const options = {
   ],
 }
 const icons = [Utensils, BookOpen, ReceiptText]
-export default function Starters({ page, onAsk, demo }) {
+export default function Starters({ page, onAsk, demo, guest = false }) {
   const items = demo
     ? ['Vegetarian dishes under ₹300', 'What Jain dishes do you have?', 'Dessert under ₹150']
+    : guest
+      ? [
+          'Recommend something under ₹300',
+          'Show vegetarian dishes',
+          'Something spicy',
+          'What is popular today?',
+          'Show Jain food',
+          'Desserts under ₹150',
+          'Recommend food for two people',
+        ]
     : options[page]
   return (
     <div className="ai-welcome">

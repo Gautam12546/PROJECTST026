@@ -44,7 +44,7 @@ export const isManager = (user, shop) =>
   Boolean(user && shop && (user.role === 'admin' || (user.role === 'owner' && shop.ownerId === user._id)))
 
 const STAFF_PERMISSIONS = {
-  Manager: ['orders.read', 'orders.advance', 'orders.reject', 'service.read', 'service.resolve', 'menu.write', 'tables.write', 'restaurant.write', 'analytics.read'],
+  Manager: ['orders.read', 'orders.advance', 'orders.reject', 'orders.payment', 'service.read', 'service.resolve', 'menu.write', 'tables.write', 'restaurant.write', 'analytics.read'],
   Kitchen: ['orders.read', 'orders.advance'],
   Floor: ['service.read', 'service.resolve'],
 }
@@ -109,6 +109,7 @@ export function shapeShop(shop, manage = false, now = Date.now(), includePlan = 
     hasWifi: Boolean(shop.wifiName),
     // Whether guests can pay online. The keys themselves never leave the server.
     onlinePayments: Boolean(shop.payments?.keyId),
+    counterPayments: shop.paymentOptions?.counterEnabled !== false,
   }
   if (manage)
     Object.assign(out, {
@@ -128,6 +129,7 @@ export function shapeShop(shop, manage = false, now = Date.now(), includePlan = 
       payments: shop.payments?.keyId
         ? { keyId: shop.payments.keyId, mode: shop.payments.mode, hasWebhook: Boolean(shop.payments.webhookSealed) }
         : null,
+      counterPayments: shop.paymentOptions?.counterEnabled !== false,
     })
   else if (includePlan)
     out.plan = { status, paidUntil: shop.plan?.paidUntil || null, sample: Boolean(shop.sample) }

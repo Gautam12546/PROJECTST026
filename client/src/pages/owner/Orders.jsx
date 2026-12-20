@@ -39,7 +39,7 @@ function playAlertSound() {
 }
 
 export default function KitchenBoard() {
-  const { shopOrders: orders, serviceRequests = [], setStatus, resolveService } = useRestaurant()
+  const { shopOrders: orders, serviceRequests = [], setStatus, markOrderPaid, resolveService } = useRestaurant()
   const { user } = useAuth()
   const canViewOrders = user?.role !== 'staff' || ['Manager', 'Kitchen'].includes(user.staffRole)
   const canViewServices = user?.role !== 'staff' || ['Manager', 'Floor'].includes(user.staffRole)
@@ -136,6 +136,8 @@ export default function KitchenBoard() {
                 {list.map((o) => {
                   const mins = minutesSince(o.createdAt, now)
                   const canReject = status === 'placed' && o.paymentStatus !== 'paid' && (user?.role !== 'staff' || user.staffRole === 'Manager')
+                  const canMarkPaid = o.payment !== 'online' && o.paymentStatus !== 'paid' &&
+                    (user?.role !== 'staff' || user.staffRole === 'Manager')
                   return (
                     <li key={o.id} className="rounded-lg bg-[#F6F0E4] text-[#1C1712] shadow-card p-4">
                       <div className="flex justify-between items-baseline">
@@ -144,7 +146,7 @@ export default function KitchenBoard() {
                       </div>
                       <p className="font-mono text-xs opacity-60">{shortId(o.id)} at {clock(o.createdAt)}</p>
                       <p className={`text-xs font-semibold mt-1 ${o.paymentStatus === 'paid' ? 'text-[#166534]' : 'text-[#92400E]'}`}>
-                        {o.paymentStatus === 'paid' ? 'PAID ONLINE' : o.payment === 'table' ? 'Bill at the table' : 'Collect at the counter'}
+                        {o.paymentStatus === 'paid' ? 'PAID' : o.payment === 'online' ? 'ONLINE PAYMENT PENDING' : o.payment === 'table' ? 'Bill at the table' : 'Collect at the counter'}
                       </p>
                       <ul className="my-3 border-y border-dashed border-[#1C1712]/30 py-2 space-y-1">
                         {o.items.map((i) => <li key={i.id}><span className="font-mono font-medium">{i.qty} ×</span> {i.name}</li>)}
@@ -160,6 +162,16 @@ export default function KitchenBoard() {
                             onClick={() => window.confirm('Reject this order and return reserved stock to the menu?') && setStatus(o.id, 'cancelled')}
                           >
                             Reject order
+                          </button>
+                        )}
+                        {canMarkPaid && (
+                          <button
+                            className="btn-secondary btn-sm w-full"
+                            onClick={async () => {
+                              if (await markOrderPaid(o.id)) toast.success(`Payment for order ${shortId(o.id)} recorded.`)
+                            }}
+                          >
+                            Mark payment paid
                           </button>
                         )}
                         {status === 'placed' && o.paymentStatus === 'paid' && (

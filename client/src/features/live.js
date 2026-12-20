@@ -134,7 +134,12 @@ export const useLive = create((set, get) => {
     },
     setOrderType(type) {
       const cart = get().cart
-      const next = { ...cart, slug: get().slug, type, tableId: type === 'takeaway' ? null : cart.tableId, tableToken: type === 'takeaway' ? null : cart.tableToken }
+      const next = { ...cart, slug: get().slug, type }
+      set({ cart: next })
+      remember(get().slug, next)
+    },
+    clearCart() {
+      const next = freshCart(get().slug)
       set({ cart: next })
       remember(get().slug, next)
     },
@@ -157,12 +162,12 @@ export const useLive = create((set, get) => {
       if (order) {
         if (order.trackingToken && !saveGuestTrackingToken(order.id, order.trackingToken))
           toast.error('Order placed, but browser storage is unavailable. Keep this page open to track it.')
-        set({ cart: freshCart(get().slug) })
-        remember(get().slug, get().cart)
+        if (body.payment !== 'online') get().clearCart()
       }
       return order
     },
     setStatus: (id, status) => mutate('patch', '/orders/' + id, { status }),
+    markOrderPaid: (id) => mutate('patch', `/orders/${id}/payment`, {}),
     async updateGuestOrderStatus(slug, id, status, trackingToken) {
       try {
         await api.patch(
@@ -189,6 +194,7 @@ export const useLive = create((set, get) => {
     // The restaurant's own Razorpay account: guest payments settle there.
     savePayments: (body) => mutate('put', '/payments', body),
     removePayments: () => mutate('delete', '/payments'),
+    savePaymentOptions: (body) => mutate('put', '/payments/options', body),
     setTables: (tables) => mutate('put', '/tables', { tables }),
     async fetchTables() {
       const slug = get().slug
