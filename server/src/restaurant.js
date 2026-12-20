@@ -6,8 +6,10 @@ import { id, clean, fail, restrict } from './config.js'
 import { guestOrderAuthorized, hashTrackingToken, orderActorFilter, requireOrderActor } from './guest.js'
 import { ARTS, DEFAULT_CATEGORIES, LOOK, LOOK_FALLBACK, defaultTables } from './data/seed.js'
 import { startCheckout } from './payments.js'
+import { DEFAULT_ALERTS, inr } from './notify.js'
 import { DEFAULT_LOW_STOCK_THRESHOLD, DEFAULT_TIMEZONE, getDashboardStats, isValidTimezone } from './dashboard.js'
 import { expirePendingOrders, reserveOrderStock, restoreOrderStock } from './stock.js'
+import { ensureShopTables, generateTableToken, managerTable, MAX_TABLES, publicTable, syncLegacyTablesField } from './tables.js'
 import {
   hasShopPermission,
   isManager,
@@ -56,6 +58,29 @@ const categories = z
   .min(1)
   .max(12)
   .refine((list) => new Set(list.map((c) => c.toLowerCase())).size === list.length, 'Category names must be different.')
+const alertsSchema = z
+  .object({
+    phone: z.union([
+      z.literal(''),
+      z.string().trim().regex(/^\+[1-9]\d{6,14}$/, 'Enter phone in international format, e.g. +919876543210.'),
+    ]),
+    dailySummaryTime: z
+      .string()
+      .trim()
+      .regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use HH:MM (24-hour) format.')
+      .default(DEFAULT_ALERTS.dailySummaryTime),
+    events: z
+      .object({
+        newOrder: z.boolean().default(true),
+        callWaiter: z.boolean().default(true),
+        requestBill: z.boolean().default(true),
+        lowStock: z.boolean().default(true),
+        dailySummary: z.boolean().default(false),
+      })
+      .strict(),
+  })
+  .strict()
+
 const info = z.object({
   name: clean(80),
   address: clean(200),
@@ -72,6 +97,7 @@ const info = z.object({
   clearWifiPassword: z.boolean().optional(),
   timezone: z.string().trim().min(1).max(64).refine(isValidTimezone, 'Choose a valid timezone.').optional(),
   lowStockThreshold: z.number().int().min(0).max(1000).optional(),
+  alerts: alertsSchema.optional(),
 })
 const created = info
   .extend({
@@ -86,12 +112,20 @@ const tablesSchema = z
   .min(1)
   .max(60)
   .refine((list) => new Set(list.map((t) => t.id)).size === list.length, 'Table numbers must be different.')
+const tokenSchema = z.string().trim().regex(/^[A-Za-z0-9_-]{8,64}$/, 'Invalid table QR code.')
+const tableCreateSchema = z
+  .object({
+    number: z.number().int().min(1).max(999),
+    seats: z.number().int().min(1).max(30).default(4),
+  })
+  .strict()
 const orderSchema = z
   .object({
     type: z.enum(['dine-in', 'takeaway']).default('dine-in'),
     note: z.string().trim().max(200).default(''),
     payment: z.enum(['table', 'counter', 'online']),
     tableId: z.number().int().nullish(),
+    tableToken: tokenSchema.nullish(),
     customerName: clean(80).optional(),
     customerPhone: z.string().trim().max(30).optional(),
     items: z
@@ -124,6 +158,7 @@ export function restaurant(db, cfg, adapters = {}) {
     menu = db.collection('menu'),
     orders = db.collection('orders'),
     staff = db.collection('staff'),
+    tablesCol = db.collection('tables'),
     users = db.collection('users'),
     sessions = db.collection('sessions'),
     serviceRequests = db.collection('service_requests'),
@@ -141,6 +176,13 @@ export function restaurant(db, cfg, adapters = {}) {
       legacyHeaders: false,
       ...(byShop ? { keyGenerator: shopKey } : {}),
     })
+  const testAlertLimit = rateLimit({
+    windowMs: 3600000,
+    limit: 5,
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: (req) => req.user?._id || ipKeyGenerator(req.ip),
+  })
   const pruneService = () => serviceRequests.deleteMany({ createdAt: { $lt: Date.now() - SERVICE_TTL_MS } })
 
   // ---- Platform level ----------------------------------------------------------------------
@@ -180,6 +222,7 @@ export function restaurant(db, cfg, adapters = {}) {
       }
       try {
         await shops.insertOne(shop)
+        await ensureShopTables(db, shop)
         return res.status(201).json({ slug })
       } catch (e) {
         if (e.code !== 11000) throw e
@@ -248,6 +291,16 @@ export function restaurant(db, cfg, adapters = {}) {
     res.sendStatus(204)
   })
 
+  // Public: resolve a scanned table QR token (/t/<token>) without exposing tokens for other tables.
+  r.get('/t/:token', publicLimit(60, false), async (req, res) => {
+    const token = tokenSchema.parse(req.params.token)
+    const table = await tablesCol.findOne({ token })
+    if (!table) fail(404, 'Table QR code not found.')
+    const shop = await shops.findOne({ _id: table.restaurantId })
+    if (!shop || ['unpaid', 'suspended'].includes(planStatus(shop))) fail(404, 'Restaurant not found.')
+    res.json({ slug: shop.slug, tableNumber: table.number, seats: table.seats })
+  })
+
   // ---- One restaurant ----------------------------------------------------------------------
 
   const one = Router({ mergeParams: true })
@@ -262,7 +315,7 @@ export function restaurant(db, cfg, adapters = {}) {
       await pruneService()
       await expirePendingOrders(db, adapters.hub, Date.now(), shop._id)
     }
-    const [items, records, team, requests] = await Promise.all([
+    const [items, records, team, requests, shopTables] = await Promise.all([
       menu.find({ restaurantId: shop._id }, noId).limit(MAX_DISHES).toArray(),
       canReadOrders ? orders.find({ restaurantId: shop._id, status: { $ne: 'pending_payment' } }, noOrderSecrets).sort({ createdAt: -1 }).limit(500).toArray() : [],
       manager ? staff.find({ restaurantId: shop._id }, { projection: { _id: 0, inviteTokenHash: 0, userId: 0 } }).toArray() : [],
@@ -273,6 +326,7 @@ export function restaurant(db, cfg, adapters = {}) {
             .limit(100)
             .toArray()
         : [],
+      ensureShopTables(db, shop),
     ])
     res.json({
       restaurant: shapeShop(shop, manager),
@@ -280,7 +334,7 @@ export function restaurant(db, cfg, adapters = {}) {
       orders: records,
       staff: team,
       serviceRequests: requests,
-      tables: shop.tables || [],
+      tables: shopTables.map(publicTable),
       categories: shop.categories || DEFAULT_CATEGORIES,
     })
   })
@@ -311,23 +365,28 @@ export function restaurant(db, cfg, adapters = {}) {
     })
   })
 
-  // Public: WiFi credentials only for guests at a valid table of an active restaurant.
+  // Public: WiFi credentials only for guests proving presence via the table's QR token.
   one.get('/wifi', publicLimit(30), async (req, res) => {
     if (planStatus(req.shop) !== 'active') fail(403, 'This restaurant is not taking orders right now.')
-    const tableId = z.coerce.number().int().min(1).max(999).parse(req.query.tableId)
-    if (!(req.shop.tables || []).some((t) => t.id === tableId)) fail(400, 'Choose a valid table.')
+    const { tableToken } = z.object({ tableToken: tokenSchema }).strict().parse(req.query)
+    await ensureShopTables(db, req.shop)
+    const table = await tablesCol.findOne({ restaurantId: req.shop._id, token: tableToken })
+    if (!table) fail(403, 'Scan the QR code on your table to view WiFi details.')
     res.json({ wifiName: req.shop.wifiName || '', wifiPassword: req.shop.wifiPassword || '' })
   })
 
-  // Public: one-tap table service request ("Call waiter" or "Request bill") with atomic cooldown and one open slot per table + type.
+  // Public: one-tap table service request ("Call waiter" or "Request bill") requiring the table QR token.
   one.post('/table-service', publicLimit(30), async (req, res) => {
     const { shop } = req
     if (planStatus(shop) !== 'active') fail(403, 'This restaurant is not taking orders right now.')
-    const input = z.object({ tableId: z.number().int().min(1).max(999), type: z.enum(['waiter', 'bill']) }).strict().parse(req.body)
-    if (!(shop.tables || []).some((t) => t.id === input.tableId)) fail(400, 'Choose a valid table.')
+    const input = z.object({ tableToken: tokenSchema, type: z.enum(['waiter', 'bill']) }).strict().parse(req.body)
+    await ensureShopTables(db, shop)
+    const table = await tablesCol.findOne({ restaurantId: shop._id, token: input.tableToken })
+    if (!table) fail(403, 'Scan the QR code on your table to call a waiter or request the bill.')
+    const tableNumber = table.number
     await pruneService()
 
-    const openKey = `${shop._id}:${input.tableId}:${input.type}`
+    const openKey = `${shop._id}:${tableNumber}:${input.type}`
     const existing = await serviceRequests.findOne({ openKey })
     if (existing) return res.status(200).json({ ...shapeService(existing), repeated: true })
 
@@ -358,7 +417,7 @@ export function restaurant(db, cfg, adapters = {}) {
       openKey,
       restaurantId: shop._id,
       restaurantSlug: shop.slug,
-      tableId: input.tableId,
+      tableId: tableNumber,
       type: input.type,
       status: 'open',
       userId: req.user?._id || null,
@@ -375,6 +434,12 @@ export function restaurant(db, cfg, adapters = {}) {
       throw e
     }
     adapters.hub?.emitService(doc, 'created')
+    await adapters.notifier?.notify({
+      shop,
+      type: input.type === 'bill' ? 'requestBill' : 'callWaiter',
+      eventKey: `service:${doc.id}`,
+      message: input.type === 'bill' ? `Bill requested at Table ${tableNumber}.` : `Waiter requested at Table ${tableNumber}.`,
+    })
     res.status(201).json({ ...shapeService(doc), repeated: false })
   })
 
@@ -404,11 +469,25 @@ export function restaurant(db, cfg, adapters = {}) {
     const input = orderSchema.parse(req.body)
     if (!req.user && !input.customerName) fail(400, 'Enter your name to place a guest order.')
     if (input.payment === 'online' && !shop.payments?.keyId) fail(400, 'This restaurant does not accept online payment.')
-    if (input.type === 'dine-in' && !(shop.tables || []).some((t) => t.id === input.tableId))
-      fail(400, 'Choose a valid table.')
+    let resolvedTableId = null
+    if (input.type === 'dine-in') {
+      const shopTables = await ensureShopTables(db, shop)
+      if (input.tableToken) {
+        const byToken = shopTables.find((t) => t.token === input.tableToken)
+        if (!byToken) fail(400, 'Invalid table QR code.')
+        resolvedTableId = byToken.number
+      } else if (input.tableId != null) {
+        const byNumber = shopTables.find((t) => t.number === input.tableId)
+        if (!byNumber) fail(400, 'Choose a valid table.')
+        resolvedTableId = byNumber.number
+      } else {
+        fail(400, 'Choose a valid table.')
+      }
+    }
+    const { tableToken: _tt, ...orderInput } = input
     // Merge repeated lines so a dish listed twice is priced once.
     const wanted = new Map()
-    for (const line of input.items) wanted.set(line.id, Math.min(20, (wanted.get(line.id) || 0) + line.qty))
+    for (const line of orderInput.items) wanted.set(line.id, Math.min(20, (wanted.get(line.id) || 0) + line.qty))
     await expirePendingOrders(db, adapters.hub, Date.now(), shop._id)
     const reservation = await reserveOrderStock(db, shop._id, wanted.entries())
     if (!reservation.ok) fail(409, reservation.message)
@@ -418,8 +497,8 @@ export function restaurant(db, cfg, adapters = {}) {
     })
     const trackingToken = req.user ? null : randomBytes(32).toString('hex')
     const order = {
-      ...input,
-      tableId: input.type === 'takeaway' ? null : input.tableId,
+      ...orderInput,
+      tableId: orderInput.type === 'takeaway' ? null : resolvedTableId,
       id: randomUUID(),
       restaurantId: shop._id,
       restaurantSlug: shop.slug,
@@ -439,16 +518,38 @@ export function restaurant(db, cfg, adapters = {}) {
     }
     try {
       await orders.insertOne(order)
+      const notifyLowStock = async () => {
+        const threshold = shop.lowStockThreshold ?? DEFAULT_LOW_STOCK_THRESHOLD
+        for (const d of reservation.updatedDishes || []) {
+          if (d.stock <= threshold) {
+            await adapters.notifier?.notify({
+              shop,
+              type: 'lowStock',
+              eventKey: `lowstock:${d.id}:e${d.lowStockEpoch || 0}`,
+              message: d.stock === 0 ? `Out of stock: ${d.name} (0 left).` : `Low stock: ${d.name} (${d.stock} left).`,
+            })
+          }
+        }
+      }
       if (input.payment !== 'online') {
         adapters.hub?.emitOrder(order, 'created')
+        const count = lines.reduce((n, l) => n + l.qty, 0)
+        await adapters.notifier?.notify({
+          shop,
+          type: 'newOrder',
+          eventKey: `order:${order.id}`,
+          message: `New order #${String(order.id).slice(-4).toUpperCase()} · ${order.tableId ? `Table ${order.tableId}` : 'Takeaway'} · ${count} items · ${inr(order.total)}`,
+        })
+        await notifyLowStock()
         return res.status(201).json({ id: order.id, ...(trackingToken ? { trackingToken } : {}) })
       }
       const payment = await startCheckout(db, cfg, adapters, shop, order)
       adapters.hub?.emitOrder(order, 'created')
+      await notifyLowStock()
       res.status(201).json({ id: order.id, payment, ...(trackingToken ? { trackingToken } : {}) })
     } catch (e) {
       await orders.deleteOne({ id: order.id }).catch(() => {})
-      await restoreOrderStock(db, shop._id, reservation.reserved)
+      await restoreOrderStock(db, shop._id, reservation.reserved, shop.lowStockThreshold ?? DEFAULT_LOW_STOCK_THRESHOLD)
       throw e
     }
   })
@@ -495,7 +596,8 @@ export function restaurant(db, cfg, adapters = {}) {
     const result = await orders.findOneAndUpdate(match, { $set: change }, { returnDocument: 'after' })
     const updated = result?.value ?? result
     if (!updated) fail(409, 'Order unavailable or already updated.')
-    if (change.status === 'cancelled') await restoreOrderStock(db, req.shop._id, updated.stockReserved)
+    if (change.status === 'cancelled')
+      await restoreOrderStock(db, req.shop._id, updated.stockReserved, req.shop.lowStockThreshold ?? DEFAULT_LOW_STOCK_THRESHOLD)
     adapters.hub?.emitOrder(updated, 'updated')
     res.sendStatus(204)
   })
@@ -503,7 +605,10 @@ export function restaurant(db, cfg, adapters = {}) {
   // ---- Owner tools for this restaurant -----------------------------------------------------
 
   one.put('/', requireShopPermission('restaurant.write'), async (req, res) => {
-    const { categories: next, wifiName, wifiPassword, clearWifiPassword, ...rest } = info.parse(req.body)
+    const { categories: next, wifiName, wifiPassword, clearWifiPassword, alerts, ...rest } = info.parse(req.body)
+    if (alerts !== undefined && !isManager(req.user, req.shop)) {
+      fail(403, 'Only the restaurant owner can manage alert settings.')
+    }
     const patch = { ...rest, ...(next ? { categories: next } : {}) }
     if (wifiName !== undefined) {
       patch.wifiName = wifiName
@@ -511,13 +616,119 @@ export function restaurant(db, cfg, adapters = {}) {
     }
     if (clearWifiPassword) patch.wifiPassword = ''
     else if (wifiPassword !== undefined && wifiPassword !== '') patch.wifiPassword = wifiPassword
+    if (alerts !== undefined) {
+      patch.alerts = alerts
+      if (alerts.phone === '') {
+        await db.collection('notifications').updateMany({ restaurantId: req.shop._id }, { $set: { to: '••••' } })
+      }
+    }
     await shops.updateOne({ _id: req.shop._id }, { $set: patch })
     res.sendStatus(204)
   })
 
+  one.get('/notifications', manage, async (req, res) => {
+    await adapters.notifier?.prune()
+    const list = await db
+      .collection('notifications')
+      .find({ restaurantId: req.shop._id }, { projection: { _id: 0, dedupeKey: 0 } })
+      .sort({ createdAt: -1 })
+      .limit(50)
+      .toArray()
+    res.json({
+      provider: adapters.notifier?.providerName || 'mock',
+      notifications: list,
+    })
+  })
+
+  one.post('/notifications/test', manage, testAlertLimit, async (req, res) => {
+    if (!req.shop.alerts?.phone) fail(400, 'Save an alert phone number in Restaurant settings first.')
+    if (!adapters.notifier || adapters.notifier.providerName === 'off')
+      fail(503, 'Alerts are turned off on this server.')
+    const out = await adapters.notifier.notify({
+      shop: req.shop,
+      type: 'test',
+      isTest: true,
+      message: `Test alert for ${req.shop.name}. Simulated: not sent to WhatsApp.`,
+    })
+    if (!out.ok) {
+      if (out.reason === 'rate_limited') fail(429, 'Too many alerts sent this minute. Try again shortly.')
+      fail(502, 'Could not record test alert.')
+    }
+    const { _id: _docId, dedupeKey: _dk, ...record } = out.record
+    res.status(201).json({ notification: record })
+  })
+
+  one.get('/tables', requireShopPermission('tables.write'), async (req, res) => {
+    const rows = await ensureShopTables(db, req.shop)
+    res.json(rows.map(managerTable))
+  })
+
+  one.post('/tables', requireShopPermission('tables.write'), async (req, res) => {
+    const input = tableCreateSchema.parse(req.body)
+    const existing = await ensureShopTables(db, req.shop)
+    if (existing.length >= MAX_TABLES) fail(409, `Maximum ${MAX_TABLES} tables per restaurant.`)
+    if (existing.some((t) => t.number === input.number)) fail(409, `Table ${input.number} already exists.`)
+    const doc = {
+      id: randomUUID(),
+      restaurantId: req.shop._id,
+      ownerId: req.shop.ownerId || req.user._id,
+      number: input.number,
+      seats: input.seats,
+      token: generateTableToken(),
+      createdAt: Date.now(),
+    }
+    await tablesCol.insertOne(doc)
+    await syncLegacyTablesField(db, req.shop._id)
+    res.status(201).json(managerTable(doc))
+  })
+
+  one.delete('/tables/:id', requireShopPermission('tables.write'), async (req, res) => {
+    await ensureShopTables(db, req.shop)
+    const table = await tablesCol.findOne({ id: id.parse(req.params.id), restaurantId: req.shop._id })
+    if (!table) fail(404, 'Table not found.')
+    const openCount = await orders.countDocuments({
+      restaurantId: req.shop._id,
+      tableId: table.number,
+      status: { $in: ['pending_payment', 'placed', 'preparing', 'ready'] },
+    })
+    if (openCount > 0) fail(409, `Table ${table.number} has open orders and cannot be deleted.`)
+    await tablesCol.deleteOne({ id: table.id, restaurantId: req.shop._id })
+    await syncLegacyTablesField(db, req.shop._id)
+    res.sendStatus(204)
+  })
+
   one.put('/tables', requireShopPermission('tables.write'), async (req, res) => {
-    const tables = tablesSchema.parse(req.body?.tables).sort((a, b) => a.id - b.id)
-    await shops.updateOne({ _id: req.shop._id }, { $set: { tables } })
+    const desired = tablesSchema.parse(req.body?.tables).sort((a, b) => a.id - b.id)
+    const current = await ensureShopTables(db, req.shop)
+    const wantedSet = new Set(desired.map((t) => t.id))
+    const removed = current.filter((t) => !wantedSet.has(t.number))
+    if (removed.length) {
+      const openCount = await orders.countDocuments({
+        restaurantId: req.shop._id,
+        tableId: { $in: removed.map((t) => t.number) },
+        status: { $in: ['pending_payment', 'placed', 'preparing', 'ready'] },
+      })
+      if (openCount > 0) fail(409, 'Cannot remove a table with open orders.')
+      await tablesCol.deleteMany({ restaurantId: req.shop._id, number: { $in: removed.map((t) => t.number) } })
+    }
+    const byNum = new Map(current.map((t) => [t.number, t]))
+    for (const t of desired) {
+      const hit = byNum.get(t.id)
+      if (hit) {
+        if (hit.seats !== t.seats) await tablesCol.updateOne({ id: hit.id }, { $set: { seats: t.seats } })
+      } else {
+        await tablesCol.insertOne({
+          id: randomUUID(),
+          restaurantId: req.shop._id,
+          ownerId: req.shop.ownerId || req.user._id,
+          number: t.id,
+          seats: t.seats,
+          token: generateTableToken(),
+          createdAt: Date.now(),
+        })
+      }
+    }
+    await syncLegacyTablesField(db, req.shop._id)
     res.sendStatus(204)
   })
 
@@ -540,15 +751,22 @@ export function restaurant(db, cfg, adapters = {}) {
     if (!Object.keys(patch).length) fail(400, 'Nothing to change.')
     if (patch.category && !(req.shop.categories || DEFAULT_CATEGORIES).includes(patch.category))
       fail(400, 'Choose one of your menu categories.')
+    const dishId = id.parse(req.params.id)
+    const prevDish = await menu.findOne({ id: dishId, restaurantId: req.shop._id })
+    if (!prevDish) fail(404, 'Dish not found.')
     if (patch.stock === 0) patch.available = false
     const update = {}
     if (patch.stock === null) {
       delete patch.stock
       update.$unset = { stock: '' }
+    } else if (typeof patch.stock === 'number') {
+      const threshold = req.shop.lowStockThreshold ?? DEFAULT_LOW_STOCK_THRESHOLD
+      if (typeof prevDish.stock === 'number' && prevDish.stock <= threshold && patch.stock > threshold) {
+        update.$inc = { lowStockEpoch: 1 }
+      }
     }
     if (Object.keys(patch).length) update.$set = patch
-    const hit = await menu.updateOne({ id: id.parse(req.params.id), restaurantId: req.shop._id }, update)
-    if (!hit.matchedCount) fail(404, 'Dish not found.')
+    await menu.updateOne({ id: dishId, restaurantId: req.shop._id }, update)
     res.sendStatus(204)
   })
   one.post('/staff', manage, async (req, res) => {

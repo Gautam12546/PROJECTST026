@@ -213,8 +213,9 @@ export function CartBar() {
   )
 }
 
-export default function MenuView({ tableId }) {
+export default function MenuView({ tableId, tableToken = null }) {
   const restaurant = useRestaurant((s) => s.restaurant)
+  const activeToken = useRestaurant((s) => (s.cart.tableId === tableId ? tableToken || s.cart.tableToken : tableToken))
   return (
     <div className="max-w-7xl mx-auto px-4 md:px-8 pt-6 pb-32">
       <header className="text-center max-w-2xl mx-auto mb-12">
@@ -226,7 +227,7 @@ export default function MenuView({ tableId }) {
         </p>
       </header>
       {restaurant.acceptingOrders === false && <ClosedNotice />}
-      {tableId && <TableServices tableId={tableId} />}
+      {tableId && <TableServices tableId={tableId} tableToken={activeToken} />}
       <MenuBrowser showFilters />
       <section className="mt-20 grid gap-8 lg:grid-cols-[2fr_3fr] items-center panel p-6 sm:p-10">
         <div>

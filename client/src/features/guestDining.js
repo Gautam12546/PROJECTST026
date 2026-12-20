@@ -32,6 +32,7 @@ export function saveGuestDiningContext(slug, tableId) {
 export function isGuestDiningPathAllowed(pathname) {
   return (
     /^\/r\/[a-z0-9][a-z0-9-]{1,58}[a-z0-9]\/table\/\d+$/.test(pathname) ||
+    /^\/t\/[A-Za-z0-9_-]{8,80}$/.test(pathname) ||
     /^\/staff\/accept\/[a-f0-9]{64}$/.test(pathname) ||
     pathname === '/customer/cart' ||
     pathname === '/customer/checkout' ||

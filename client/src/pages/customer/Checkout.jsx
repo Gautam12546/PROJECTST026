@@ -38,6 +38,7 @@ export default function Checkout() {
     const order = await placeOrder({
       type: cart.type,
       tableId: takeaway ? null : cart.tableId,
+      tableToken: takeaway ? null : cart.tableToken,
       note: note.trim(),
       payment: online ? 'online' : takeaway ? 'counter' : payment,
       customerId: user?.email,

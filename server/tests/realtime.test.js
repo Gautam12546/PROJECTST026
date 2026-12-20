@@ -163,21 +163,24 @@ test('WiFi password is excluded from /state, directory and AI responses, and req
   assert.ok(!aiChat.text.includes('secret-wifi-password-99'))
   assert.ok(!aiChat.text.includes('CafeGuest5G'))
 
-  // Requires valid tableId on /wifi
+  // Requires valid tableToken on /wifi (legacy tableId is refused)
+  const ownerTables = (await owner.get(`/api/restaurants/${slug}/tables`).expect(200)).body
+  const tok2 = ownerTables.find((t) => t.number === 2).token
   await request(app).get(`/api/restaurants/${slug}/wifi`).expect(400)
-  await request(app).get(`/api/restaurants/${slug}/wifi?tableId=99`).expect(400)
-  const wifiRes = (await request(app).get(`/api/restaurants/${slug}/wifi?tableId=2`).expect(200)).body
+  await request(app).get(`/api/restaurants/${slug}/wifi?tableId=2`).expect(400)
+  await request(app).get(`/api/restaurants/${slug}/wifi?tableToken=wrongtoken123`).expect(403)
+  const wifiRes = (await request(app).get(`/api/restaurants/${slug}/wifi?tableToken=${tok2}`).expect(200)).body
   assert.deepEqual(wifiRes, { wifiName: 'CafeGuest5G', wifiPassword: 'secret-wifi-password-99' })
 
   // Blocked when shop is expired or unpaid
   await db.collection('restaurants').updateOne({ slug }, { $set: { 'plan.paidUntil': Date.now() - 1000 } })
-  await request(app).get(`/api/restaurants/${slug}/wifi?tableId=2`).expect(403)
+  await request(app).get(`/api/restaurants/${slug}/wifi?tableToken=${tok2}`).expect(403)
   await db.collection('restaurants').updateOne({ slug }, { $set: { 'plan.paidUntil': Date.now() + 86400000 } })
 
-  // /wifi is rate-limited (30/min, including the 4 requests above)
+  // /wifi is rate-limited (30/min, including the requests above)
   let limited = false
   for (let i = 0; i < 30; i++) {
-    const res = await request(app).get(`/api/restaurants/${slug}/wifi?tableId=2`)
+    const res = await request(app).get(`/api/restaurants/${slug}/wifi?tableToken=${tok2}`)
     if (res.status === 429) {
       limited = true
       break
@@ -193,24 +196,27 @@ test('Table service enforces validation, single open request, atomic cooldown, 2
   const guest = await who('srvguest', 'customer')
   const slugA = await openShop(ownerA, 'Service Bistro')
   const slugB = await openShop(ownerB, 'Other Bistro')
+  const tokA1 = (await ownerA.get(`/api/restaurants/${slugA}/tables`).expect(200)).body.find((t) => t.number === 1).token
 
-  // Validation
-  await post(request(app), `restaurants/${slugA}/table-service`).send({ tableId: 99, type: 'waiter' }).expect(400)
-  await post(request(app), `restaurants/${slugA}/table-service`).send({ tableId: 1, type: 'invalid' }).expect(400)
-  await post(request(app), `restaurants/${slugA}/table-service`).send({ tableId: 1, type: 'waiter', extra: 1 }).expect(400)
+  // Validation and tableToken proof
+  await post(request(app), `restaurants/${slugA}/table-service`).send({ tableId: 1, type: 'waiter' }).expect(400)
+  await post(request(app), `restaurants/${slugA}/table-service`).send({ tableToken: 'unknown_token_123', type: 'waiter' }).expect(403)
+  await post(request(app), `restaurants/${slugA}/table-service`).send({ tableToken: tokA1, type: 'invalid' }).expect(400)
+  await post(request(app), `restaurants/${slugA}/table-service`).send({ tableToken: tokA1, type: 'waiter', extra: 1 }).expect(400)
 
   // Unauthenticated table guest can create one open request
-  const first = (await post(request(app), `restaurants/${slugA}/table-service`).send({ tableId: 1, type: 'waiter' }).expect(201)).body
+  const first = (await post(request(app), `restaurants/${slugA}/table-service`).send({ tableToken: tokA1, type: 'waiter' }).expect(201)).body
   assert.equal(first.status, 'open')
+  assert.equal(first.tableId, 1)
   assert.equal(first.repeated, false)
 
   // Repeating while open returns the existing one without creating a second
-  const repeat = (await post(request(app), `restaurants/${slugA}/table-service`).send({ tableId: 1, type: 'waiter' }).expect(200)).body
+  const repeat = (await post(request(app), `restaurants/${slugA}/table-service`).send({ tableToken: tokA1, type: 'waiter' }).expect(200)).body
   assert.equal(repeat.id, first.id)
   assert.equal(repeat.repeated, true)
 
   // Separate type ("bill") at the same table has its own slot
-  const bill = (await post(request(app), `restaurants/${slugA}/table-service`).send({ tableId: 1, type: 'bill' }).expect(201)).body
+  const bill = (await post(request(app), `restaurants/${slugA}/table-service`).send({ tableToken: tokA1, type: 'bill' }).expect(201)).body
   assert.notEqual(bill.id, first.id)
 
   // Only Owner A sees serviceRequests in /state
@@ -226,7 +232,7 @@ test('Table service enforces validation, single open request, atomic cooldown, 2
   await patch(ownerA, `restaurants/${slugA}/table-service/${first.id}`).send({ status: 'done' }).expect(204)
 
   // Cooldown is still enforced atomically even after staff marks done
-  const blocked = await post(request(app), `restaurants/${slugA}/table-service`).send({ tableId: 1, type: 'waiter' }).expect(429)
+  const blocked = await post(request(app), `restaurants/${slugA}/table-service`).send({ tableToken: tokA1, type: 'waiter' }).expect(429)
   assert.ok(blocked.body.retryAfterSeconds >= 1)
 
   // Requests older than 24 hours are deleted automatically
@@ -325,7 +331,8 @@ test('SSE enforces auth, proxy headers, connection limits, tenant/guest isolatio
   await waitFor(() => sAnonymous1.events.some((e) => e.event === 'order' && e.data.order.status === 'preparing'))
 
   // Guest calls waiter at Shop A -> only Owner A receives service event
-  await post(request(app), `restaurants/${slugA}/table-service`).send({ tableId: 3, type: 'waiter' }).expect(201)
+  const tokA3 = (await ownerA.get(`/api/restaurants/${slugA}/tables`).expect(200)).body.find((t) => t.number === 3).token
+  await post(request(app), `restaurants/${slugA}/table-service`).send({ tableToken: tokA3, type: 'waiter' }).expect(201)
   await waitFor(() => sOwnerA.events.some((e) => e.event === 'service' && e.data.request.tableId === 3))
 
   // Assert strict isolation: Guest 2 got zero order/service events, Owner B got zero Shop A events
@@ -404,7 +411,9 @@ test('Staff live streams receive only the events allowed by their restaurant rol
     assert.equal(kitchenStream.status, 200)
     assert.equal(floorStream.status, 200)
     await waitFor(() => kitchenStream.events.some((e) => e.event === 'ready') && floorStream.events.some((e) => e.event === 'ready'))
-    await post(request(staffApp), `restaurants/${slug}/table-service`).send({ tableId: 2, type: 'waiter' }).expect(201)
+    const tables = (await owner.get(`/api/restaurants/${slug}/tables`).expect(200)).body
+    const table2 = tables.find((t) => t.number === 2)
+    await post(request(staffApp), `restaurants/${slug}/table-service`).send({ tableToken: table2.token, type: 'waiter' }).expect(201)
     await waitFor(() => floorStream.events.some((e) => e.event === 'service'))
     assert.equal(kitchenStream.events.some((e) => e.event === 'service'), false)
 

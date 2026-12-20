@@ -1,10 +1,11 @@
 import { z } from 'zod'
 import { fail } from './config.js'
+import { DEFAULT_ALERTS } from './notify.js'
 
 // Words that would clash with app routes or look official.
 export const RESERVED = new Set([
-  'api', 'admin', 'owner', 'customer', 'login', 'register', 'start', 'menu', 'mine', 'new', 'r',
-  'qr', 'pricing', 'restaurants', 'restaurant', 'assistant', 'ai-assistant', 'static', 'assets',
+  'api', 'admin', 'owner', 'customer', 'login', 'register', 'start', 'menu', 'mine', 'new', 'r', 't',
+  'scan', 'qr', 'pricing', 'restaurants', 'restaurant', 'assistant', 'ai-assistant', 'static', 'assets',
   'forgot-password', 'reset-password', 'verify-email', 'support', 'help', 'about', 'null', 'undefined',
 ])
 
@@ -97,6 +98,11 @@ export function shapeShop(shop, manage = false, now = Date.now()) {
       lowStockThreshold: shop.lowStockThreshold ?? 5,
       wifiName: shop.wifiName || '',
       hasWifiPassword: Boolean(shop.wifiPassword),
+      alerts: {
+        phone: shop.alerts?.phone || '',
+        dailySummaryTime: shop.alerts?.dailySummaryTime || DEFAULT_ALERTS.dailySummaryTime,
+        events: { ...DEFAULT_ALERTS.events, ...(shop.alerts?.events || {}) },
+      },
       plan: { status, paidUntil: shop.plan?.paidUntil || null, sample: Boolean(shop.sample) },
       suspended: Boolean(shop.suspended),
       createdAt: shop.createdAt,

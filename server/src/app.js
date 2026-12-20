@@ -6,6 +6,7 @@ import cookieParser from 'cookie-parser'
 import { ZodError, z } from 'zod'
 import { auth } from './auth.js'
 import { fail } from './config.js'
+import { createNotifier } from './notify.js'
 import { createHub } from './realtime.js'
 import { hasShopPermission, isManager, planStatus } from './tenant.js'
 import { restaurant } from './restaurant.js'
@@ -18,8 +19,10 @@ const SAFE = new Set(['GET', 'HEAD', 'OPTIONS'])
 export function createApp(db, cfg, adapters = {}) {
   const app = express(),
     hub = adapters.hub || createHub(),
+    notifier = adapters.notifier || createNotifier(db, cfg, adapters),
     sessions = auth(db, cfg, hub)
   app.locals.hub = hub
+  app.locals.notifier = notifier
   const allowed = new Set(cfg.APP_ORIGINS)
   app.disable('x-powered-by')
   if (cfg.TRUST_PROXY_HOPS) app.set('trust proxy', cfg.TRUST_PROXY_HOPS)
@@ -106,7 +109,7 @@ export function createApp(db, cfg, adapters = {}) {
     })
     if (!client) return res.status(429).json({ message: 'Too many live connections open.' })
   })
-  const scopedAdapters = { ...adapters, hub }
+  const scopedAdapters = { ...adapters, hub, notifier }
   app.use('/api/auth', sessions.router)
   app.use('/api/ai', aiRoutes(db, cfg, scopedAdapters))
   app.use('/api', restaurant(db, cfg, scopedAdapters), billing(db, cfg, scopedAdapters), paymentsRouter(db, cfg, scopedAdapters))
@@ -124,7 +127,12 @@ export function createApp(db, cfg, adapters = {}) {
       return res.status(413).json({ message: 'Upload one file up to 5 MB.' })
     if (err.type === 'entity.parse.failed') return res.status(400).json({ message: 'Invalid JSON.' })
     if (err.expose && err.status < 600) return res.status(err.status).json({ message: err.message })
-    console.error(req.method, req.originalUrl.split('?')[0], err.name, err.message)
+    console.error(
+      req.method,
+      req.originalUrl.split('?')[0].replace(/(\/api\/t\/)[^/]+/, '$1[redacted]'),
+      err.name,
+      err.message,
+    )
     res.status(500).json({ message: 'The request could not be completed.' })
   })
   return app

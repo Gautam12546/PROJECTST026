@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { BellRing, Copy, Receipt, Wifi } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { BellRing, Copy, Receipt, ScanLine, Wifi } from 'lucide-react'
 import toast from 'react-hot-toast'
 import api from '@services/api'
 import { DEMO_MODE } from '@services/config'
@@ -24,7 +25,7 @@ const saveCooldown = (slug, tableId, type, until) => {
   }
 }
 
-export default function TableServices({ tableId }) {
+export default function TableServices({ tableId, tableToken }) {
   const restaurant = useRestaurant((s) => s.restaurant)
   const requestService = useRestaurant((s) => s.requestService)
   const slug = restaurant.slug
@@ -51,7 +52,7 @@ export default function TableServices({ tableId }) {
   }, [cooldowns.waiter, cooldowns.bill])
 
   useEffect(() => {
-    if (!slug || !tableId || restaurant.acceptingOrders === false) {
+    if (!slug || !tableId || !tableToken || restaurant.acceptingOrders === false) {
       setWifi({ wifiName: '', wifiPassword: '' })
       return undefined
     }
@@ -65,18 +66,33 @@ export default function TableServices({ tableId }) {
     }
     let alive = true
     api
-      .get(`/restaurants/${slug}/wifi`, { params: { tableId } })
+      .get(`/restaurants/${slug}/wifi`, { params: { tableToken } })
       .then((r) => alive && setWifi({ wifiName: r.data?.wifiName || '', wifiPassword: r.data?.wifiPassword || '' }))
       .catch(() => alive && setWifi({ wifiName: '', wifiPassword: '' }))
     return () => {
       alive = false
     }
-  }, [slug, tableId, restaurant.acceptingOrders, restaurant.hasWifi, restaurant.wifiName, restaurant.wifiPassword])
+  }, [slug, tableId, tableToken, restaurant.acceptingOrders, restaurant.hasWifi, restaurant.wifiName, restaurant.wifiPassword])
+
+  // Legacy /r/:slug/table/:n URLs without a table QR token cannot access WiFi or table service requests.
+  if (!tableToken) {
+    return (
+      <section aria-label={`Table ${tableId} services`} className="panel p-4 sm:p-5 mb-8 flex flex-wrap items-center justify-between gap-4">
+        <p className="text-sm text-restro-text-secondary">
+          <span className="text-xs uppercase tracking-[0.2em] text-restro-gold font-semibold mr-2">Table {tableId}</span>
+          To view WiFi details, call a waiter, or request the bill, scan the QR code on your table.
+        </p>
+        <Link to="/scan" className="btn-outline-gold btn-sm">
+          <ScanLine size={15} aria-hidden="true" /> Scan QR
+        </Link>
+      </section>
+    )
+  }
 
   const send = async (type) => {
     if (busy[type] || cooldowns[type] > Date.now()) return
     setBusy((b) => ({ ...b, [type]: true }))
-    const res = await requestService(tableId, type)
+    const res = await requestService(tableToken, type)
     setBusy((b) => ({ ...b, [type]: false }))
     if (res.ok) {
       const until = res.data?.cooldownUntil || Date.now() + 60000

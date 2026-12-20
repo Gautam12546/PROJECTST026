@@ -16,7 +16,7 @@ export default function QRMenu() {
   useEffect(() => {
     if (table) {
       saveGuestDiningContext(slug, table.id)
-      setTable(table.id)
+      setTable(table.id, null)
     }
   }, [slug, table, setTable])
 
@@ -27,5 +27,5 @@ export default function QRMenu() {
       </div>
     )
   }
-  return <MenuView tableId={table.id} />
+  return <MenuView tableId={table.id} tableToken={null} />
 }

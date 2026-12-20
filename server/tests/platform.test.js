@@ -187,7 +187,9 @@ test('Owner staff invites are single-use, restaurant-scoped, permission-limited,
   await patch(ownerA, `restaurants/${slugA}/orders/${rejected.id}`).send({ status: 'cancelled' }).expect(204)
   assert.equal((await ownerA.get(`/api/restaurants/${slugA}/state`)).body.menu[0].stock, 3)
   const placed = (await post(diner, `restaurants/${slugA}/orders`).send(orderBody).expect(201)).body
-  const service = (await post(diner, `restaurants/${slugA}/table-service`).send({ tableId: 1, type: 'waiter' }).expect(201)).body
+  const tablesA = (await ownerA.get(`/api/restaurants/${slugA}/tables`).expect(200)).body
+  const table1 = tablesA.find((t) => t.number === 1)
+  const service = (await post(diner, `restaurants/${slugA}/table-service`).send({ tableToken: table1.token, type: 'waiter' }).expect(201)).body
 
   async function invite(role, name) {
     const response = await post(ownerA, `restaurants/${slugA}/staff`)

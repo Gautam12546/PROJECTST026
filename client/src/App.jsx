@@ -26,6 +26,8 @@ const ShopScope = lazy(() => import('./pages/shop/ShopScope'))
 const Storefront = lazy(() => import('./pages/Storefront'))
 const RestaurantMenu = lazy(() => import('./pages/customer/RestaurantMenu'))
 const QRMenu = lazy(() => import('./pages/customer/QRMenu'))
+const TableToken = lazy(() => import('./pages/customer/TableToken'))
+const ScanQR = lazy(() => import('./pages/ScanQR'))
 
 // Protected customer pages
 const CustomerDashboard = lazy(() => import('./pages/customer/Dashboard'))
@@ -43,6 +45,7 @@ const OwnerOrders = lazy(() => import('./pages/owner/Orders'))
 const OwnerAnalytics = lazy(() => import('./pages/owner/Analytics'))
 const OwnerStaff = lazy(() => import('./pages/owner/Staff'))
 const OwnerQR = lazy(() => import('./pages/owner/QR'))
+const OwnerAlerts = lazy(() => import('./pages/owner/Alerts'))
 const OwnerAIStudio = lazy(() => import('./pages/owner/AIStudio'))
 const OwnerSettings = lazy(() => import('./pages/owner/Settings'))
 const OwnerNewShop = lazy(() => import('./pages/owner/NewShop'))
@@ -180,6 +183,8 @@ function App() {
             <Route element={<PublicLayout />}>
               <Route path="/" element={<Landing />} />
               <Route path="/ai-assistant" element={<AssistantPage />} />
+              <Route path="/scan" element={<ScanQR />} />
+              <Route path="/t/:token" element={<TableToken />} />
               <Route path="/restaurants" element={<Directory />} />
               <Route path="/r/:slug" element={<ShopScope />}>
                 <Route index element={<Storefront />} />
@@ -225,6 +230,7 @@ function App() {
               <Route path="/owner/analytics" element={<OwnerAnalytics />} />
               <Route path="/owner/staff" element={<OwnerStaff />} />
               <Route path="/owner/qr" element={<OwnerQR />} />
+              <Route path="/owner/alerts" element={<OwnerAlerts />} />
               <Route path="/owner/ai-studio" element={<OwnerAIStudio />} />
               <Route path="/owner/settings" element={<OwnerSettings />} />
               <Route path="/owner/new" element={<OwnerNewShop />} />

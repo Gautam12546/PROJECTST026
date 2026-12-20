@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { hashPassword } from './auth.js'
 import { RESTAURANT, MENU, DEFAULT_CATEGORIES, TABLES } from './data/seed.js'
+import { ensureShopTables, migrateTables } from './tables.js'
 
 const DAY = 86400000
 
@@ -62,6 +63,7 @@ export async function seedSample(db, log = console.log) {
     createdAt: Date.now(),
   }
   await shops.insertOne(shop)
+  await ensureShopTables(db, shop)
   await db.collection('menu').insertMany(
     MENU.map((dish) => ({ ...dish, id: `${shop.slug}-${dish.id}`, restaurantId: shop._id, available: true })),
   )
@@ -98,4 +100,5 @@ export async function bootstrap(db, cfg, { sampleMenu = false, env = process.env
   }
   await migrateLegacy(db, cfg, log)
   if (sampleMenu) await seedSample(db, log)
+  await migrateTables(db)
 }

@@ -1,7 +1,7 @@
 import ThemeToggle from '@components/ui/ThemeToggle'
 import { useEffect, useState } from 'react'
 import { Link, NavLink, useLocation, useMatch } from 'react-router-dom'
-import { Menu, X, ShoppingBag } from 'lucide-react'
+import { Menu, X, ShoppingBag, ScanLine } from 'lucide-react'
 import { useAuth } from '@contexts/AuthContext'
 import { useRestaurant } from '@features/store'
 import { Logo } from '@components/ui/kit'
@@ -9,6 +9,7 @@ import { homeFor } from '@utils/roles'
 
 const PLATFORM_NAV = [
   { to: '/', label: 'Home', end: true },
+  { to: '/scan', label: 'Scan QR' },
   { to: '/#how', label: 'How it works', hash: true },
   { to: '/#pricing', label: 'Pricing', hash: true },
 ]
@@ -85,6 +86,14 @@ export default function Header() {
           {NAV.map((n) => item(n))}
         </nav>
         <div className="flex items-center gap-1.5 sm:gap-2">
+          <Link
+            to="/scan"
+            className="inline-grid place-items-center w-9 h-9 rounded-xl text-restro-text-secondary hover:bg-restro-bg-elevated hover:text-restro-text-primary"
+            aria-label="Scan table QR"
+            title="Scan table QR"
+          >
+            <ScanLine className="w-5 h-5" />
+          </Link>
           <ThemeToggle />
           {(onShop || count > 0) && <Link
             to="/customer/cart"

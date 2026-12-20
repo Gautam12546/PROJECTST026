@@ -2,21 +2,32 @@ import { DEMO_MODE } from '@services/config'
 import { useLive } from './live'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
+import toast from 'react-hot-toast'
 import { demoSeed } from './demoData'
 import { planStatus, DAY } from '@utils/plan'
 
 const STORAGE_KEY = 'restro_demo_v3'
 export const NEXT_STATUS = { placed: 'preparing', preparing: 'ready', ready: 'served' }
 export const ACTIVE = ['placed', 'preparing', 'ready']
-export const freshCart = (slug = null) => ({ slug, type: 'dine-in', tableId: null, items: {} })
+export const freshCart = (slug = null) => ({ slug, type: 'dine-in', tableId: null, tableToken: null, items: {} })
 const PERIOD_DAYS = 30
+const demoToken = (slug, num) => `demo_${slug.replace(/[^a-z0-9]/gi, '').slice(0, 10)}_t${num}`
+const withTokens = (shop) =>
+  (shop.tables || []).map((t) => ({
+    id: t.id,
+    number: t.number ?? t.id,
+    seats: t.seats ?? 4,
+    token: t.token || demoToken(shop.slug, t.number ?? t.id),
+  }))
 
 /** What the screens see for one restaurant. Mirrors the shape the live store builds from the API. */
 function view(all, slug) {
   const shop = all.shops.find((s) => s.slug === slug)
   const base = { orders: all.orders, shops: all.shops, restaurants: all.shops, shopLoaded: Boolean(shop), notFound: Boolean(slug) && !shop }
-  if (!shop) return { ...base, restaurant: {}, menu: [], tables: [], categories: [], staff: [], shopOrders: [], serviceRequests: [] }
-  const { tables, categories, ownerEmail: _o, plan, payments, wifiPassword, ...rest } = shop
+  if (!shop) return { ...base, restaurant: {}, menu: [], tables: [], managerTables: [], categories: [], staff: [], shopOrders: [], serviceRequests: [], notifications: [], notifyProvider: 'mock' }
+  const { tables: _rawTables, categories, ownerEmail: _o, plan, payments, wifiPassword, ...rest } = shop
+  const managerTables = withTokens(shop)
+  const tables = managerTables.map(({ number, seats }) => ({ id: number, number, seats }))
   const status = planStatus(shop)
   return {
     ...base,
@@ -24,6 +35,11 @@ function view(all, slug) {
       ...rest,
       timezone: shop.timezone || 'Asia/Kolkata',
       lowStockThreshold: shop.lowStockThreshold ?? 5,
+      alerts: shop.alerts || {
+        phone: '',
+        dailySummaryTime: '21:00',
+        events: { newOrder: true, callWaiter: true, requestBill: true, lowStock: true, dailySummary: false },
+      },
       hasWifi: Boolean(shop.wifiName),
       hasWifiPassword: Boolean(wifiPassword),
       onlinePayments: Boolean(payments),
@@ -33,11 +49,14 @@ function view(all, slug) {
     },
     menu: all.menu.filter((m) => m.restaurantSlug === slug),
     tables,
+    managerTables,
     categories,
     staff: all.staff.filter((p) => p.restaurantSlug === slug),
     // Orders waiting for an online payment are not the kitchen's yet.
     shopOrders: all.orders.filter((o) => o.restaurantSlug === slug && o.status !== 'pending_payment'),
     serviceRequests: (all.serviceRequests || []).filter((r) => r.restaurantSlug === slug && r.status === 'open'),
+    notifications: (all.notifications || []).filter((n) => n.restaurantSlug === slug).slice(0, 50),
+    notifyProvider: 'mock',
   }
 }
 const slugify = (name) =>
@@ -77,9 +96,9 @@ export const useRestaurant = !DEMO_MODE
                 else items[id] = Math.min(qty, 20)
                 return { cart: { ...s.cart, slug: s.slug, items } }
               }),
-            setTable: (tableId) => set((s) => ({ cart: { ...s.cart, slug: s.slug, tableId, type: 'dine-in' } })),
+            setTable: (tableId, tableToken = null) => set((s) => ({ cart: { ...s.cart, slug: s.slug, tableId, tableToken, type: 'dine-in' } })),
             setOrderType: (type) =>
-              set((s) => ({ cart: { ...s.cart, slug: s.slug, type, tableId: type === 'takeaway' ? null : s.cart.tableId } })),
+              set((s) => ({ cart: { ...s.cart, slug: s.slug, type, tableId: type === 'takeaway' ? null : s.cart.tableId, tableToken: type === 'takeaway' ? null : s.cart.tableToken } })),
 
             placeOrder: ({ type = 'dine-in', tableId, note = '', payment, customerId, customerName, customerPhone, guestSessionId }) => {
               const { cart, menu, restaurant } = get()
@@ -193,14 +212,54 @@ export const useRestaurant = !DEMO_MODE
               if (rest.wifiName === '') next.wifiPassword = ''
               if (clearWifiPassword) next.wifiPassword = ''
               else if (wifiPassword) next.wifiPassword = wifiPassword
-              editShop(next)
+              edit((all) => ({
+                ...all,
+                shops: all.shops.map((x) => (x.slug === get().slug ? { ...x, ...next } : x)),
+                notifications:
+                  next.alerts?.phone === ''
+                    ? (all.notifications || []).map((n) => (n.restaurantSlug === get().slug ? { ...n, to: '••••' } : n))
+                    : all.notifications || [],
+              }))
             },
             setTables: (tables) => editShop({ tables }),
+            fetchTables: async () => get().managerTables,
+            addTable: async ({ number, seats = 4 }) => {
+              const num = Number(number)
+              const existing = get().managerTables
+              if (existing.some((t) => t.number === num)) {
+                toast.error(`Table ${num} already exists.`)
+                return false
+              }
+              const created = { id: num, number: num, seats: Number(seats) || 4, token: `${demoToken(get().slug, num)}_${Date.now().toString(36)}` }
+              editShop((s) => ({ ...s, tables: [...withTokens(s), created].sort((a, b) => a.number - b.number) }))
+              return created
+            },
+            removeTable: async (id) => {
+              const target = get().managerTables.find((t) => t.id === id || t.number === id)
+              if (!target) return false
+              const hasOpen = get().shopOrders.some((o) => o.tableId === target.number && ACTIVE.includes(o.status))
+              if (hasOpen) {
+                toast.error(`Table ${target.number} has open orders and cannot be deleted.`)
+                return false
+              }
+              editShop((s) => ({ ...s, tables: withTokens(s).filter((t) => t.id !== target.id) }))
+              return true
+            },
+            resolveToken: (token) => {
+              for (const s of get().all.shops) {
+                const hit = withTokens(s).find((t) => t.token === token)
+                if (hit) return { slug: s.slug, tableNumber: hit.number, seats: hit.seats }
+              }
+              return null
+            },
             addStaff: (person) =>
               edit((all) => ({ ...all, staff: [...all.staff, { ...person, id: `s-${Date.now()}`, restaurantSlug: get().slug }] })),
             removeStaff: (id) => edit((all) => ({ ...all, staff: all.staff.filter((p) => p.id !== id) })),
-            requestService: async (tableId, type) => {
+            requestService: async (tableToken, type) => {
               const slug = get().slug
+              const tbl = get().managerTables.find((t) => t.token === tableToken)
+              if (!tbl) return { ok: false, status: 403, message: 'Scan the QR code on your table to call a waiter or request the bill.' }
+              const tableId = tbl.number
               const now = Date.now()
               const existing = (get().all.serviceRequests || []).find(
                 (r) => r.restaurantSlug === slug && r.tableId === tableId && r.type === type && r.status === 'open',
@@ -232,6 +291,28 @@ export const useRestaurant = !DEMO_MODE
                 ...all,
                 serviceRequests: (all.serviceRequests || []).map((r) => (r.id === id ? { ...r, status: 'done' } : r)),
               }))
+              return true
+            },
+            fetchNotifications: async () => get().notifications,
+            sendTestAlert: async () => {
+              const phone = get().restaurant.alerts?.phone
+              if (!phone) {
+                toast.error('Save an alert phone number in Restaurant settings first.')
+                return false
+              }
+              const doc = {
+                id: `ntf-${Date.now().toString(36)}`,
+                restaurantSlug: get().slug,
+                type: 'test',
+                channel: 'whatsapp',
+                to: `${phone.slice(0, 3)}••••${phone.slice(-4)}`,
+                message: `Test alert for ${get().restaurant.name}. Simulated: not sent to WhatsApp.`,
+                status: 'mock_sent',
+                simulated: true,
+                notice: 'Simulated: not sent to WhatsApp',
+                createdAt: Date.now(),
+              }
+              edit((all) => ({ ...all, notifications: [doc, ...(all.notifications || [])] }))
               return true
             },
             fetchDashboard: async (days = 7) => {

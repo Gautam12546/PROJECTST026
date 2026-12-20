@@ -28,11 +28,47 @@ const TIMEZONES = [
   'Etc/UTC',
 ]
 
+const DEFAULT_ALERTS = {
+  phone: '',
+  dailySummaryTime: '21:00',
+  events: { newOrder: true, callWaiter: true, requestBill: true, lowStock: true, dailySummary: false },
+}
+
+const ALERT_OPTIONS = [
+  ['newOrder', 'New order'],
+  ['callWaiter', 'Call waiter'],
+  ['requestBill', 'Request bill'],
+  ['lowStock', 'Low stock'],
+  ['dailySummary', 'Daily sales summary'],
+]
+
 export default function OwnerRestaurant() {
   const { restaurant, categories, updateRestaurant } = useRestaurant()
-  const [form, setForm] = useState({ tagline: '', phone: '', email: '', about: '', wifiName: '', timezone: 'Asia/Kolkata', lowStockThreshold: 5, ...restaurant, wifiPassword: '', clearWifiPassword: false })
+  const [form, setForm] = useState({
+    tagline: '',
+    phone: '',
+    email: '',
+    about: '',
+    wifiName: '',
+    timezone: 'Asia/Kolkata',
+    lowStockThreshold: 5,
+    ...restaurant,
+    alerts: {
+      ...DEFAULT_ALERTS,
+      ...(restaurant.alerts || {}),
+      events: { ...DEFAULT_ALERTS.events, ...(restaurant.alerts?.events || {}) },
+    },
+    wifiPassword: '',
+    clearWifiPassword: false,
+  })
   const [cats, setCats] = useState(categories.join(', '))
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value })
+  const setAlert = (k) => (e) => setForm((f) => ({ ...f, alerts: { ...f.alerts, [k]: e.target.value } }))
+  const toggleAlertEvent = (k) => (e) =>
+    setForm((f) => ({
+      ...f,
+      alerts: { ...f.alerts, events: { ...f.alerts.events, [k]: e.target.checked } },
+    }))
   const tzOptions = TIMEZONES.includes(form.timezone) ? TIMEZONES : [form.timezone, ...TIMEZONES].filter(Boolean)
   return (
     <>
@@ -111,6 +147,52 @@ export default function OwnerRestaurant() {
             Remove saved WiFi password
           </label>
         )}
+        <div className="pt-4 border-t border-restro-border space-y-4">
+          <div>
+            <h2 className="font-display text-heading-sm">Owner alerts (WhatsApp)</h2>
+            <p className="text-xs text-restro-text-muted mt-0.5">
+              Simulated: not sent to WhatsApp in mock mode. Clear the phone number to stop alerts and mask saved numbers.
+            </p>
+          </div>
+          <div className="grid gap-5 sm:grid-cols-2">
+            <Field label="Alert phone (international format)" id="alertPhone">
+              <input
+                id="alertPhone"
+                type="tel"
+                className="input font-mono"
+                maxLength={16}
+                placeholder="+919876543210"
+                value={form.alerts?.phone ?? ''}
+                onChange={setAlert('phone')}
+              />
+            </Field>
+            <Field label={`Daily summary time (${form.timezone || 'Asia/Kolkata'})`} id="dailySummaryTime">
+              <input
+                id="dailySummaryTime"
+                type="time"
+                className="input font-mono"
+                value={form.alerts?.dailySummaryTime || '21:00'}
+                onChange={setAlert('dailySummaryTime')}
+              />
+            </Field>
+          </div>
+          <fieldset>
+            <legend className="label">Alerts to receive</legend>
+            <div className="grid gap-2.5 sm:grid-cols-2">
+              {ALERT_OPTIONS.map(([key, label]) => (
+                <label key={key} className="flex items-center gap-2 text-sm text-restro-text-secondary">
+                  <input
+                    type="checkbox"
+                    className="accent-restro-gold"
+                    checked={Boolean(form.alerts?.events?.[key])}
+                    onChange={toggleAlertEvent(key)}
+                  />
+                  {label}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        </div>
         <Field label="About" id="about"><textarea id="about" rows="4" className="input" value={form.about ?? ''} onChange={set('about')} /></Field>
         <button className="btn-primary">Save details</button>
       </form>

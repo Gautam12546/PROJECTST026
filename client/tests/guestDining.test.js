@@ -17,6 +17,8 @@ test('Guest dining context persists valid table scope and restricts navigation',
   assert.deepEqual(getGuestDiningContext(), { slug: 'spice-route', tableId: 3 })
   assert.equal(saveGuestDiningContext('../admin', 3), false)
   assert.equal(isGuestDiningPathAllowed('/r/spice-route/table/3'), true)
+  assert.equal(isGuestDiningPathAllowed('/t/valid_table_token_123'), true)
+  assert.equal(isGuestDiningPathAllowed('/t/bad'), false)
   assert.equal(isGuestDiningPathAllowed(`/staff/accept/${'a'.repeat(64)}`), true)
   assert.equal(isGuestDiningPathAllowed('/staff/accept/not-a-token'), false)
   assert.equal(isGuestDiningPathAllowed('/customer/cart'), true)

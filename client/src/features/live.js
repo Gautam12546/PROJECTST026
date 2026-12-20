@@ -4,7 +4,7 @@ import api from '@services/api'
 import { saveGuestTrackingToken } from './guestOrders'
 
 const CONTEXT_KEY = 'restro:context'
-const freshCart = (slug = null) => ({ slug, type: 'dine-in', tableId: null, items: {} })
+const freshCart = (slug = null) => ({ slug, type: 'dine-in', tableId: null, tableToken: null, items: {} })
 const remembered = () => {
   try {
     return JSON.parse(localStorage.getItem(CONTEXT_KEY) || '{}')
@@ -20,7 +20,7 @@ const remember = (slug, cart) => {
   }
 }
 // Everything that belongs to one restaurant. Reset whenever the restaurant changes.
-const emptyShop = () => ({ restaurant: {}, menu: [], staff: [], tables: [], categories: [], shopOrders: [], serviceRequests: [], dashboard: null, shopLoaded: false, notFound: false })
+const emptyShop = () => ({ restaurant: {}, menu: [], staff: [], tables: [], managerTables: [], categories: [], shopOrders: [], serviceRequests: [], notifications: [], notifyProvider: 'mock', dashboard: null, shopLoaded: false, notFound: false })
 const emptyAccount = () => ({ orders: [], shops: [], restaurants: [], accounts: [], tickets: [] })
 
 let generation = 0,
@@ -116,27 +116,29 @@ export const useLive = create((set, get) => {
       set({ cart: next })
       remember(get().slug, next)
     },
-    setTable(tableId) {
-      const next = { ...get().cart, slug: get().slug, tableId, type: 'dine-in' }
+    setTable(tableId, tableToken = null) {
+      const next = { ...get().cart, slug: get().slug, tableId, tableToken, type: 'dine-in' }
       set({ cart: next })
       remember(get().slug, next)
     },
     setOrderType(type) {
       const cart = get().cart
-      const next = { ...cart, slug: get().slug, type, tableId: type === 'takeaway' ? null : cart.tableId }
+      const next = { ...cart, slug: get().slug, type, tableId: type === 'takeaway' ? null : cart.tableId, tableToken: type === 'takeaway' ? null : cart.tableToken }
       set({ cart: next })
       remember(get().slug, next)
     },
-    async placeOrder({ type = 'dine-in', tableId, note, payment, customerName, customerPhone }) {
+    async placeOrder({ type = 'dine-in', tableId, tableToken = null, note, payment, customerName, customerPhone }) {
       const items = Object.entries(get().cart.items)
         .filter(([id]) => get().menu.some((m) => m.id === id && m.available))
         .map(([id, qty]) => ({ id, qty }))
+      const activeToken = tableToken || (get().cart.tableId === tableId ? get().cart.tableToken : null)
+      const tablePayload = type === 'dine-in' ? (activeToken ? { tableToken: activeToken } : { tableId }) : {}
       const body = {
         type,
         note,
         payment,
         items,
-        ...(type === 'dine-in' ? { tableId } : {}),
+        ...tablePayload,
         ...(customerName ? { customerName } : {}),
         ...(customerPhone ? { customerPhone } : {}),
       }
@@ -177,13 +179,35 @@ export const useLive = create((set, get) => {
     savePayments: (body) => mutate('put', '/payments', body),
     removePayments: () => mutate('delete', '/payments'),
     setTables: (tables) => mutate('put', '/tables', { tables }),
+    async fetchTables() {
+      const slug = get().slug
+      if (!slug) return []
+      try {
+        const res = await api.get(`/restaurants/${slug}/tables`)
+        if (get().slug === slug) set({ managerTables: res.data })
+        return res.data
+      } catch (e) {
+        toast.error(e.message)
+        return []
+      }
+    },
+    async addTable(body) {
+      const created = await mutate('post', '/tables', body)
+      if (created) await get().fetchTables()
+      return created
+    },
+    async removeTable(id) {
+      const ok = await mutate('delete', '/tables/' + id)
+      if (ok) await get().fetchTables()
+      return ok
+    },
     addStaff: (body) => mutate('post', '/staff', body),
     removeStaff: (id) => mutate('delete', '/staff/' + id),
-    async requestService(tableId, type) {
+    async requestService(tableToken, type) {
       const slug = get().slug
       if (!slug) return { ok: false, message: 'Restaurant not selected.' }
       try {
-        const res = await api.post(`/restaurants/${slug}/table-service`, { tableId, type })
+        const res = await api.post(`/restaurants/${slug}/table-service`, { tableToken, type })
         return { ok: true, data: res.data }
       } catch (e) {
         const data = e.response?.data || {}
@@ -207,6 +231,32 @@ export const useLive = create((set, get) => {
       } catch (e) {
         toast.error(e.message)
         return null
+      }
+    },
+    async fetchNotifications() {
+      const slug = get().slug
+      if (!slug) return []
+      try {
+        const res = await api.get(`/restaurants/${slug}/notifications`)
+        if (get().slug === slug) {
+          set({ notifications: res.data.notifications || [], notifyProvider: res.data.provider || 'mock' })
+        }
+        return res.data.notifications || []
+      } catch (e) {
+        toast.error(e.message)
+        return []
+      }
+    },
+    async sendTestAlert() {
+      const slug = get().slug
+      if (!slug) return false
+      try {
+        await api.post(`/restaurants/${slug}/notifications/test`, {})
+        await get().fetchNotifications()
+        return true
+      } catch (e) {
+        toast.error(e.message)
+        return false
       }
     },
     // Platform

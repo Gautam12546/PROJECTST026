@@ -14,6 +14,7 @@ export async function reserveOrderStock(db, shopId, wantedEntries) {
 
   const byId = new Map(dishes.map((d) => [d.id, d]))
   const reserved = []
+  const updatedDishes = []
 
   for (const [dishId, qty] of sorted) {
     const dish = byId.get(dishId)
@@ -29,20 +30,22 @@ export async function reserveOrderStock(db, shopId, wantedEntries) {
       return { ok: false, message: `Not enough stock for ${dish.name}.`, dishes: [] }
     }
     reserved.push({ id: dishId, qty })
+    updatedDishes.push(next)
     if (next.stock <= 0) {
       await menu.updateOne({ restaurantId: shopId, id: dishId, stock: { $lte: 0 } }, { $set: { available: false } })
     }
   }
 
-  return { ok: true, reserved, byId }
+  return { ok: true, reserved, byId, updatedDishes }
 }
 
 /**
  * Restores only the quantities recorded in `stockReserved` when an order was placed.
  * Re-enables `available` ONLY when the dish is currently at zero stock, so a dish
- * disabled manually by the owner stays disabled.
+ * disabled manually by the owner stays disabled. Advances `lowStockEpoch` if stock
+ * rises from at/below `threshold` back above `threshold`.
  */
-export async function restoreOrderStock(db, shopId, stockReserved = []) {
+export async function restoreOrderStock(db, shopId, stockReserved = [], threshold = 5) {
   if (!Array.isArray(stockReserved) || !stockReserved.length) return
   const menu = db.collection('menu')
   for (const item of stockReserved) {
@@ -50,12 +53,25 @@ export async function restoreOrderStock(db, shopId, stockReserved = []) {
     const atZero = await menu.findOneAndUpdate(
       { restaurantId: shopId, id: item.id, stock: 0 },
       { $inc: { stock: item.qty }, $set: { available: true } },
+      { returnDocument: 'after' },
     )
-    if (!(atZero?.value ?? atZero)) {
-      await menu.updateOne(
-        { restaurantId: shopId, id: item.id, stock: { $type: 'number', $gt: 0 } },
-        { $inc: { stock: item.qty } },
-      )
+    const nextZero = atZero?.value ?? atZero
+    if (nextZero) {
+      if (nextZero.stock > threshold) {
+        await menu.updateOne({ restaurantId: shopId, id: item.id }, { $inc: { lowStockEpoch: 1 } })
+      }
+      continue
+    }
+    const prev = await menu.findOne({ restaurantId: shopId, id: item.id, stock: { $type: 'number', $gt: 0 } })
+    if (!prev) continue
+    const hit = await menu.findOneAndUpdate(
+      { restaurantId: shopId, id: item.id, stock: { $type: 'number', $gt: 0 } },
+      { $inc: { stock: item.qty } },
+      { returnDocument: 'after' },
+    )
+    const next = hit?.value ?? hit
+    if (next && prev.stock <= threshold && next.stock > threshold) {
+      await menu.updateOne({ restaurantId: shopId, id: item.id }, { $inc: { lowStockEpoch: 1 } })
     }
   }
 }
@@ -83,7 +99,8 @@ export async function expirePendingOrders(db, hub = null, now = Date.now(), shop
     const updated = claimed?.value ?? claimed
     if (!updated) continue
     expiredCount++
-    await restoreOrderStock(db, updated.restaurantId, updated.stockReserved)
+    const shop = await db.collection('restaurants').findOne({ _id: updated.restaurantId })
+    await restoreOrderStock(db, updated.restaurantId, updated.stockReserved, shop?.lowStockThreshold ?? 5)
     hub?.emitOrder(updated, 'updated')
   }
   return expiredCount

@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { id, fail } from './config.js'
 import { gatewayFor, checkoutSignatureOk, hmac, safeEqual } from './billing.js'
 import { seal, unseal } from './secrets.js'
+import { inr } from './notify.js'
 import { expirePendingOrders } from './stock.js'
 import { manage, shopLoader } from './tenant.js'
 import { guestOrderAuthorized, orderActorFilter } from './guest.js'
@@ -45,7 +46,7 @@ export async function startCheckout(db, cfg, adapters, shop, order) {
 }
 
 /** Moves an order from "awaiting payment" to "placed" exactly once. */
-async function settleOrder(db, filter, gatewayPaymentId, hub) {
+async function settleOrder(db, filter, gatewayPaymentId, adapters = {}) {
   const res = await db
     .collection('orders')
     .findOneAndUpdate(
@@ -56,7 +57,20 @@ async function settleOrder(db, filter, gatewayPaymentId, hub) {
   const updated = res?.value ?? res
   if (updated) {
     await recordOrderPayment(db, updated)
-    hub?.emitOrder(updated, 'updated')
+    adapters.hub?.emitOrder(updated, 'updated')
+    if (adapters.notifier) {
+      const shop = await db.collection('restaurants').findOne({ _id: updated.restaurantId })
+      if (shop) {
+        const count = (updated.items || []).reduce((n, i) => n + (i.qty || 1), 0)
+        const place = updated.tableId ? `Table ${updated.tableId}` : 'Takeaway'
+        await adapters.notifier.notify({
+          shop,
+          type: 'newOrder',
+          eventKey: `order:${updated.id}`,
+          message: `New order #${String(updated.id).slice(-4).toUpperCase()} · ${place} · ${count} items · ${inr(updated.total)}`,
+        })
+      }
+    }
     return updated
   }
   const alreadyPaid = await db.collection('orders').findOne({ ...filter, status: 'placed', paymentStatus: 'paid' })
@@ -119,7 +133,7 @@ export function paymentsRouter(db, cfg, adapters = {}) {
       const order = await orders.findOne({ restaurantId: shop._id, gatewayOrderId: entity.order_id })
       // Only an exact payment for the full amount confirms the order.
       if (order && entity.amount === order.total * 100)
-        await settleOrder(db, { id: order.id, restaurantId: shop._id }, entity.id, adapters.hub)
+        await settleOrder(db, { id: order.id, restaurantId: shop._id }, entity.id, adapters)
     }
     res.sendStatus(200)
   })
@@ -191,7 +205,7 @@ export function paymentsRouter(db, cfg, adapters = {}) {
     const keys = keysOf(cfg, req.shop)
     if (!keys || !order.gatewayOrderId || !checkoutSignatureOk(keys.keySecret, order.gatewayOrderId, b.paymentId, b.signature))
       fail(400, 'Payment could not be verified. If money was deducted it will be confirmed shortly.')
-    const settled = await settleOrder(db, { id: order.id, restaurantId: req.shop._id }, b.paymentId, adapters.hub)
+    const settled = await settleOrder(db, { id: order.id, restaurantId: req.shop._id }, b.paymentId, adapters)
     if (!settled) fail(409, 'This order is no longer waiting for payment.')
     res.json({ status: 'placed', paid: true })
   })
