@@ -195,7 +195,7 @@ function App() {
         </div>
       )}
       <ScrollManager />
-      <ErrorBoundary key={pathname}>
+      <ErrorBoundary resetKey={pathname}>
         <Suspense fallback={<Skeleton />}>
           <Routes>
             {/* Public routes with header and footer */}
@@ -204,6 +204,7 @@ function App() {
               <Route path="/ai-assistant" element={<AssistantPage />} />
               <Route path="/scan" element={<ScanQR />} />
               <Route path="/t/:token" element={<TableToken />} />
+              <Route path="/menu/:slug/:tableNumber" element={<TableToken />} />
               <Route path="/restaurants" element={<Directory />} />
               <Route path="/r/:slug" element={<ShopScope />}>
                 <Route index element={<Storefront />} />

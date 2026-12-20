@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useParams } from 'react-router-dom'
+import { useLocation, useParams } from 'react-router-dom'
 import api from '@services/api'
 import { DEMO_MODE } from '@services/config'
 import { EmptyState } from '@components/ui/kit'
@@ -9,9 +9,31 @@ import { saveGuestDiningContext } from '@features/guestDining'
 import { useRestaurant } from '@features/store'
 import { useSEO } from '@utils/seo'
 
-// Opened by scanning a table's QR code: /t/<token>
+const tokenStorageKey = (slug, number) => `restro:qr-proof:${slug}:${number}`
+
+function readStoredToken(slug, number) {
+  try {
+    return sessionStorage.getItem(tokenStorageKey(slug, number)) || ''
+  } catch {
+    return ''
+  }
+}
+
+function storeToken(slug, number, token) {
+  try {
+    sessionStorage.setItem(tokenStorageKey(slug, number), token)
+  } catch {
+    // The QR still works for this page view when session storage is unavailable.
+  }
+}
+
+// Accepts current /menu/<slug>/<number>?token=... and previously printed /t/<token> links.
 export default function TableToken() {
-  const { token } = useParams()
+  const { token: legacyToken, slug: routeSlug, tableNumber: routeNumber } = useParams()
+  const location = useLocation()
+  const urlToken = new URLSearchParams(location.search).get('token') || ''
+  const tableNumber = Number(routeNumber)
+  const token = legacyToken || urlToken || readStoredToken(routeSlug, routeNumber)
   const select = useRestaurant((s) => s.select)
   const setTable = useRestaurant((s) => s.setTable)
   const currentSlug = useRestaurant((s) => s.restaurant.slug)
@@ -22,28 +44,51 @@ export default function TableToken() {
   useEffect(() => {
     let alive = true
     setResolved({ status: 'loading', slug: null, tableNumber: null })
-    if (DEMO_MODE) {
-      const hit = useRestaurant.getState().resolveToken?.(token)
-      setResolved(hit ? { status: 'ok', slug: hit.slug, tableNumber: hit.tableNumber } : { status: 'error', slug: null, tableNumber: null })
+    if (urlToken) {
+      storeToken(routeSlug, routeNumber, urlToken)
+      window.history.replaceState(window.history.state, '', location.pathname)
+    }
+    if (!token) {
+      setResolved({ status: 'error', slug: null, tableNumber: null })
       return undefined
     }
-    api
-      .get(`/t/${encodeURIComponent(token || '')}`)
+    if (DEMO_MODE) {
+      const hit = useRestaurant.getState().resolveToken?.(token)
+      const matchesRoute = !routeSlug || (hit?.slug === routeSlug && hit?.tableNumber === tableNumber)
+      setResolved(hit && matchesRoute ? { status: 'ok', slug: hit.slug, tableNumber: hit.tableNumber } : { status: 'error', slug: null, tableNumber: null })
+      return undefined
+    }
+    const resolve = routeSlug
+      ? api.post('/tables/resolve', { slug: routeSlug, tableNumber, token })
+      : api.post('/tables/resolve-token', { token })
+    resolve
       .then((r) => {
-        if (alive) setResolved({ status: 'ok', slug: r.data.slug, tableNumber: r.data.tableNumber })
+        if (alive) {
+          if (!routeSlug) {
+            storeToken(r.data.slug, r.data.tableNumber, token)
+            window.history.replaceState(window.history.state, '', `/menu/${r.data.slug}/${r.data.tableNumber}`)
+          }
+          setResolved({ status: 'ok', slug: r.data.slug, tableNumber: r.data.tableNumber })
+        }
       })
       .catch((e) => {
-        if (alive)
+        if (alive) {
+          const message = e.response?.data?.message || ''
           setResolved({
-            status: e.response?.data?.message === 'Restaurant currently unavailable.' ? 'unavailable' : 'error',
+            status: /restaurant currently unavailable/i.test(message)
+              ? 'unavailable'
+              : /table is currently unavailable/i.test(message)
+                ? 'table-unavailable'
+                : 'error',
             slug: null,
             tableNumber: null,
           })
+        }
       })
     return () => {
       alive = false
     }
-  }, [token])
+  }, [legacyToken, location.pathname, routeNumber, routeSlug, tableNumber, token, urlToken])
 
   useEffect(() => {
     if (resolved.status === 'ok' && resolved.slug) select(resolved.slug)
@@ -59,12 +104,13 @@ export default function TableToken() {
   useSEO({ title: restaurantName ? `Table ${resolved.tableNumber} | ${restaurantName}` : 'Table menu | Restro' })
 
   if (resolved.status === 'loading') return <Skeleton className="py-32" />
-  if (resolved.status === 'error' || resolved.status === 'unavailable' || (currentSlug === resolved.slug && notFound)) {
+  if (resolved.status === 'error' || resolved.status === 'unavailable' || resolved.status === 'table-unavailable' || (currentSlug === resolved.slug && notFound)) {
+    const tableUnavailable = resolved.status === 'table-unavailable'
     return (
       <div className="max-w-xl mx-auto px-4 py-20">
         <EmptyState
-          title={resolved.status === 'unavailable' ? 'Restaurant currently unavailable' : 'This table code is not valid'}
-          text={resolved.status === 'unavailable' ? 'This restaurant is not accepting orders right now. Please check back later.' : 'Ask a member of staff for a new QR code, or browse open restaurants.'}
+          title={tableUnavailable ? 'This table is unavailable' : resolved.status === 'unavailable' ? 'Restaurant currently unavailable' : 'This table code is not valid'}
+          text={tableUnavailable ? 'This table is temporarily disabled. Please ask the restaurant team for help.' : resolved.status === 'unavailable' ? 'This restaurant is not accepting orders right now. Please check back later.' : 'Ask a member of staff for a new QR code, or browse open restaurants.'}
           to="/restaurants"
           action="Browse restaurants"
         />

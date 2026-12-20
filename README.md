@@ -26,6 +26,14 @@ Plan rules (all enforced by the server):
 - Each restaurant has an independent plan. A payment for one restaurant never activates another.
 - The platform charges owners only. Guests pay the restaurant at the table or counter, and the platform takes no commission.
 
+## Table QR codes
+
+The restaurant's permanent, globally unique slug is also its public restaurant ID. Owner > Table QR codes creates links in the form `/menu/<restaurant-slug>/<table-number>?token=<random-table-token>`. The slug and number identify the table; the random token is separately validated by the API and is required for table-specific actions such as Wi-Fi access and waiter/bill requests. The browser removes the token from the visible URL after reading it, and the app sends it in request bodies or headers rather than API URLs.
+
+QR codes keep working after normal restaurant or menu edits and subscription renewal. Deactivating a table blocks new QR access and orders without deleting historical orders. Regenerating a token intentionally invalidates the previous printed code. Existing `/t/<token>` and legacy `/r/<slug>/table/<number>` QR links remain supported. Tables are isolated by restaurant and protected by a unique `{ restaurantId, number }` database index.
+
+The QR manager supports individual and bulk table creation (up to 60 tables per restaurant), duplicate reporting, active-state filtering, search, table name/seat editing, PNG and PDF downloads, printable multi-card PDFs, print, and token rotation. Set `VITE_PUBLIC_URL` to the canonical frontend origin before printing codes.
+
 ## Owner workspace and staff access
 
 The homepage is focused on restaurant onboarding: owners can open an account, create a restaurant, review the plan and learn how table QR ordering works. Use **Owner Login** or **Owner Signup** to reach the owner flow. Owner dashboard routes require authentication and are scoped to restaurants owned by that account.
@@ -141,7 +149,7 @@ It is rule-based, not a language model: it handles clear questions well and says
 ### Deploying separately
 
 1. **API on Render**: run the server start command (`npm start`). Set `NODE_ENV=production`, the Vercel origin in `APP_ORIGIN`, `MONGODB_URI`, `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, `SECRETS_KEY`, and `TRUST_PROXY_HOPS=1`. Set `PLAN_PRICE_INR` and `PLAN_PERIOD_DAYS` if changing the defaults. Keep `SEED_SAMPLE_MENU` unset or `false`. If the API and web app are on different sites, set `COOKIE_SAMESITE=none`.
-2. **Web app on Vercel**: set `VITE_API_URL=https://your-api.onrender.com/api` and `VITE_PUBLIC_URL=https://your-site.vercel.app`, then build with `npm run build`. Do not set `VITE_DEMO_MODE` in production; production builds disable browser-only demo mode.
+2. **Web app on Vercel**: set the project root to `client`, `VITE_API_URL=https://your-api.onrender.com/api` and `VITE_PUBLIC_URL=https://your-site.vercel.app`, then build with `npm run build`. `client/vercel.json` rewrites direct SPA routes, including scanned `/menu/<slug>/<table>?token=...` links, to `index.html`. Do not set `VITE_DEMO_MODE` in production; production builds disable browser-only demo mode.
 3. In Razorpay, configure the webhook URL `https://your-api.onrender.com/api/billing/webhook` for `payment.captured` and use the same secret as `RAZORPAY_WEBHOOK_SECRET`.
 
 ### Upgrading an existing single-restaurant database

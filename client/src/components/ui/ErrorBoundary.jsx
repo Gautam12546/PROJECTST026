@@ -4,6 +4,9 @@ export default class ErrorBoundary extends Component {
   static getDerivedStateFromError() {
     return { failed: true }
   }
+  componentDidUpdate(previousProps) {
+    if (this.state.failed && previousProps.resetKey !== this.props.resetKey) this.setState({ failed: false })
+  }
   render() {
     if (!this.state.failed) return this.props.children
     if (this.props.fallback) return this.props.fallback

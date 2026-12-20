@@ -99,27 +99,47 @@ test('Token route /api/t/:token resolves menu and proves table presence; legacy 
   await request(app).get('/api/t/unknown_token_value').expect(404)
   const resolved = (await request(app).get(`/api/t/${table2.token}`).expect(200)).body
   assert.deepEqual(resolved, { slug, tableNumber: 2, seats: 4 })
+  const hybrid = (
+    await post(request(app), 'tables/resolve')
+      .send({ slug, tableNumber: 2, token: table2.token })
+      .expect(200)
+  ).body
+  assert.deepEqual(hybrid, { slug, tableNumber: 2, seats: 4 })
+  await post(request(app), 'tables/resolve').send({ slug, tableNumber: 3, token: table2.token }).expect(404)
+  await post(request(app), 'tables/resolve').send({ slug, tableNumber: 2, token: 'wrong_token_123' }).expect(404)
 
   // Unpaid/suspended restaurant token returns 404
   await db.collection('restaurants').updateOne({ slug }, { $set: { suspended: true } })
   await request(app).get(`/api/t/${table2.token}`).expect(404)
   await db.collection('restaurants').updateOne({ slug }, { $set: { suspended: false } })
 
+  await patch(owner, `restaurants/${slug}/tables/${table2.id}`).send({ isActive: false }).expect(200)
+  await post(request(app), 'tables/resolve').send({ slug, tableNumber: 2, token: table2.token }).expect(404)
+  await post(guest, `restaurants/${slug}/orders`)
+    .send({ type: 'dine-in', tableId: 2, note: '', payment: 'table', items: [{ id: dishId, qty: 1 }] })
+    .expect(400)
+  const rotated = (await post(owner, `restaurants/${slug}/tables/${table2.id}/regenerate-token`).send({}).expect(200)).body
+  assert.notEqual(rotated.token, table2.token)
+  await request(app).get(`/api/t/${table2.token}`).expect(404)
+  await patch(owner, `restaurants/${slug}/tables/${table2.id}`).send({ isActive: true }).expect(200)
+  await post(request(app), 'tables/resolve').send({ slug, tableNumber: 2, token: table2.token }).expect(404)
+  await post(request(app), 'tables/resolve').send({ slug, tableNumber: 2, token: rotated.token }).expect(200)
+
   // WiFi and table-service require tableToken, rejecting legacy tableId
   await request(app).get(`/api/restaurants/${slug}/wifi?tableId=2`).expect(400)
   await request(app).get(`/api/restaurants/${slug}/wifi?tableToken=bad_token_123`).expect(403)
-  const wifi = (await request(app).get(`/api/restaurants/${slug}/wifi?tableToken=${table2.token}`).expect(200)).body
+  const wifi = (await request(app).get(`/api/restaurants/${slug}/wifi?tableToken=${rotated.token}`).expect(200)).body
   assert.deepEqual(wifi, { wifiName: 'Bistro5G', wifiPassword: 'pass-table-only' })
 
   await post(request(app), `restaurants/${slug}/table-service`).send({ tableId: 2, type: 'waiter' }).expect(400)
   await post(request(app), `restaurants/${slug}/table-service`).send({ tableToken: 'bad_token_123', type: 'bill' }).expect(403)
-  const srv = (await post(request(app), `restaurants/${slug}/table-service`).send({ tableToken: table2.token, type: 'bill' }).expect(201)).body
+  const srv = (await post(request(app), `restaurants/${slug}/table-service`).send({ tableToken: rotated.token, type: 'bill' }).expect(201)).body
   assert.equal(srv.tableId, 2)
 
   // Dine-in order accepts tableToken (resolving table 2) AND legacy tableId (table 1)
   const byToken = (
     await post(guest, `restaurants/${slug}/orders`)
-      .send({ type: 'dine-in', tableToken: table2.token, note: '', payment: 'table', items: [{ id: dishId, qty: 1 }] })
+      .send({ type: 'dine-in', tableToken: rotated.token, note: '', payment: 'table', items: [{ id: dishId, qty: 1 }] })
       .expect(201)
   ).body
   const byLegacy = (
@@ -164,6 +184,35 @@ test('Deleting a table refuses if open orders exist and preserves old order snap
   const snapshot = (await owner.get(`/api/restaurants/${slug}/state`)).body.orders.find((o) => o.id === ord.id)
   assert.equal(snapshot.tableId, 3)
   assert.equal(snapshot.items[0].name, 'Paneer Curry')
+})
+
+test('Bulk table creation skips occupied numbers and keeps token URLs isolated by restaurant', async () => {
+  const ownerA = await who('bulkOwnerA', 'owner')
+  const ownerB = await who('bulkOwnerB', 'owner')
+  const slugA = await openShop(ownerA, 'Bulk QR A')
+  const slugB = await openShop(ownerB, 'Bulk QR B')
+
+  const result = (
+    await post(ownerA, `restaurants/${slugA}/tables/bulk`)
+      .send({ startNumber: 1, endNumber: 5, seats: 6 })
+      .expect(201)
+  ).body
+  assert.deepEqual(result.created.map((table) => table.number), [4, 5])
+  assert.deepEqual(result.skippedExisting, [1, 2, 3])
+  assert.deepEqual(result.skippedCapacity, [])
+
+  const tableA = result.created[0]
+  await post(ownerB, `restaurants/${slugB}/tables`).send({ number: 4, seats: 4 }).expect(201)
+  const tableB = (await ownerB.get(`/api/restaurants/${slugB}/tables`).expect(200)).body.find((table) => table.number === 4)
+  assert.notEqual(tableA.token, tableB.token)
+  await post(request(app), 'tables/resolve').send({ slug: slugB, tableNumber: 4, token: tableA.token }).expect(404)
+  await post(request(app), 'tables/resolve').send({ slug: slugA, tableNumber: 4, token: tableB.token }).expect(404)
+
+  const updated = (await patch(ownerA, `restaurants/${slugA}/tables/${tableA.id}`).send({ tableName: 'Patio', seats: 8, isActive: false }).expect(200)).body
+  assert.equal(updated.tableName, 'Patio')
+  assert.equal(updated.seats, 8)
+  assert.equal(updated.isActive, false)
+  assert.equal((await ownerA.get(`/api/restaurants/${slugA}/tables`).expect(200)).body.find((table) => table.id === tableA.id).token, tableA.token)
 })
 
 test('Migration creates missing Table records idempotently without duplicate tokens or altering numbers/seats', async () => {

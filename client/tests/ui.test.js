@@ -117,3 +117,60 @@ test('React assistant keeps chat on route changes, streams Markdown, shows sourc
   click('Collapse assistant')
   assert.ok(screen.getByLabelText('Open AI assistant'))
 })
+
+test('Owner layout remains mounted when moving between sidebar routes', async (t) => {
+  const dom = new JSDOM('<html><body></body></html>', { url: 'http://localhost:3000' })
+  Object.assign(globalThis, {
+    window: dom.window,
+    document: dom.window.document,
+    HTMLElement: dom.window.HTMLElement,
+    Node: dom.window.Node,
+    MutationObserver: dom.window.MutationObserver,
+  })
+  const { render, fireEvent, cleanup } = await import('@testing-library/react')
+  const folder = resolve('node_modules/.cache/restro-tests')
+  await mkdir(folder, { recursive: true })
+  const path = resolve(folder, 'layout-route-' + process.pid + '.mjs')
+  t.after(async () => {
+    cleanup()
+    dom.window.close()
+    await rm(path, { force: true })
+  })
+  const result = await build({
+    stdin: {
+      contents: `
+        import { useEffect } from 'react'
+        import { Link, MemoryRouter, Outlet, Route, Routes, useLocation } from 'react-router-dom'
+        import ErrorBoundary from './src/components/ui/ErrorBoundary.jsx'
+        function Layout() {
+          useEffect(() => { window.layoutMounts = (window.layoutMounts || 0) + 1 }, [])
+          return <><Link to="/owner/qr">Table QR codes</Link><Outlet /></>
+        }
+        function App() {
+          const { pathname } = useLocation()
+          return <ErrorBoundary resetKey={pathname}><Routes>
+            <Route element={<Layout />}>
+              <Route path="/owner/orders" element={<p>Orders</p>} />
+              <Route path="/owner/qr" element={<p>QR codes</p>} />
+            </Route>
+          </Routes></ErrorBoundary>
+        }
+        export const markup = <MemoryRouter initialEntries={['/owner/orders']}><App /></MemoryRouter>
+      `,
+      resolveDir: process.cwd(),
+      loader: 'jsx',
+    },
+    jsx: 'automatic',
+    bundle: true,
+    write: false,
+    platform: 'node',
+    format: 'esm',
+    packages: 'external',
+  })
+  await writeFile(path, result.outputFiles[0].contents)
+  const { markup } = await import(pathToFileURL(path).href)
+  const { container } = render(markup)
+  fireEvent.click(container.querySelector('a'))
+  assert.match(container.textContent, /QR codes/)
+  assert.equal(window.layoutMounts, 1)
+})

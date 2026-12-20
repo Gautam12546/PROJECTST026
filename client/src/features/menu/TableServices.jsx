@@ -66,7 +66,7 @@ export default function TableServices({ tableId, tableToken }) {
     }
     let alive = true
     api
-      .get(`/restaurants/${slug}/wifi`, { params: { tableToken } })
+      .get(`/restaurants/${slug}/wifi`, { headers: { 'X-Table-Token': tableToken } })
       .then((r) => alive && setWifi({ wifiName: r.data?.wifiName || '', wifiPassword: r.data?.wifiPassword || '' }))
       .catch(() => alive && setWifi({ wifiName: '', wifiPassword: '' }))
     return () => {

@@ -17,6 +17,8 @@ const withTokens = (shop) =>
     id: t.id,
     number: t.number ?? t.id,
     seats: t.seats ?? 4,
+    tableName: t.tableName || `Table ${t.number ?? t.id}`,
+    isActive: t.isActive !== false,
     token: t.token || demoToken(shop.slug, t.number ?? t.id),
   }))
 
@@ -27,7 +29,7 @@ function view(all, slug) {
   if (!shop) return { ...base, restaurant: {}, menu: [], tables: [], managerTables: [], categories: [], staff: [], shopOrders: [], serviceRequests: [], notifications: [], notifyProvider: 'mock' }
   const { tables: _rawTables, categories, ownerEmail: _o, plan, payments, wifiPassword, ...rest } = shop
   const managerTables = withTokens(shop)
-  const tables = managerTables.map(({ number, seats }) => ({ id: number, number, seats }))
+  const tables = managerTables.filter((table) => table.isActive).map(({ number, seats, tableName }) => ({ id: number, number, seats, tableName }))
   const status = planStatus(shop)
   return {
     ...base,
@@ -230,9 +232,42 @@ export const useRestaurant = !DEMO_MODE
                 toast.error(`Table ${num} already exists.`)
                 return false
               }
-              const created = { id: num, number: num, seats: Number(seats) || 4, token: `${demoToken(get().slug, num)}_${Date.now().toString(36)}` }
+              const created = { id: num, number: num, seats: Number(seats) || 4, tableName: `Table ${num}`, isActive: true, token: `${demoToken(get().slug, num)}_${Date.now().toString(36)}` }
               editShop((s) => ({ ...s, tables: [...withTokens(s), created].sort((a, b) => a.number - b.number) }))
               return created
+            },
+            addTablesBulk: async ({ startNumber, endNumber, seats = 4 }) => {
+              const current = get().managerTables
+              const present = new Set(current.map((table) => table.number))
+              const created = []
+              const skippedExisting = []
+              const skippedCapacity = []
+              for (let num = startNumber; num <= endNumber; num++) {
+                if (present.has(num)) {
+                  skippedExisting.push(num)
+                  continue
+                }
+                if (current.length + created.length >= 60) {
+                  skippedCapacity.push(num)
+                  continue
+                }
+                created.push({ id: num, number: num, seats, tableName: `Table ${num}`, isActive: true, token: `${demoToken(get().slug, num)}_${Date.now().toString(36)}_${num}` })
+              }
+              if (created.length) editShop((s) => ({ ...s, tables: [...withTokens(s), ...created].sort((a, b) => a.number - b.number) }))
+              return { created, skippedExisting, skippedCapacity }
+            },
+            updateTable: async (id, patch) => {
+              const table = get().managerTables.find((item) => item.id === id)
+              if (!table) return false
+              editShop((s) => ({ ...s, tables: withTokens(s).map((item) => item.id === id ? { ...item, ...patch } : item) }))
+              return { ...table, ...patch }
+            },
+            regenerateTableToken: async (id) => {
+              const table = get().managerTables.find((item) => item.id === id)
+              if (!table) return false
+              const updated = { ...table, token: `${demoToken(get().slug, table.number)}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}` }
+              editShop((s) => ({ ...s, tables: withTokens(s).map((item) => item.id === id ? updated : item) }))
+              return updated
             },
             removeTable: async (id) => {
               const target = get().managerTables.find((t) => t.id === id || t.number === id)
@@ -247,7 +282,7 @@ export const useRestaurant = !DEMO_MODE
             },
             resolveToken: (token) => {
               for (const s of get().all.shops) {
-                const hit = withTokens(s).find((t) => t.token === token)
+                const hit = withTokens(s).find((t) => t.token === token && t.isActive)
                 if (hit) return { slug: s.slug, tableNumber: hit.number, seats: hit.seats }
               }
               return null
@@ -257,7 +292,7 @@ export const useRestaurant = !DEMO_MODE
             removeStaff: (id) => edit((all) => ({ ...all, staff: all.staff.filter((p) => p.id !== id) })),
             requestService: async (tableToken, type) => {
               const slug = get().slug
-              const tbl = get().managerTables.find((t) => t.token === tableToken)
+              const tbl = get().managerTables.find((t) => t.token === tableToken && t.isActive)
               if (!tbl) return { ok: false, status: 403, message: 'Scan the QR code on your table to call a waiter or request the bill.' }
               const tableId = tbl.number
               const now = Date.now()

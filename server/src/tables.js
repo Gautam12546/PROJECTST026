@@ -4,13 +4,15 @@ export const MAX_TABLES = 60
 
 export const generateTableToken = () => randomBytes(16).toString('base64url')
 
-export const publicTable = ({ number, seats }) => ({ id: number, number, seats })
+export const publicTable = ({ number, seats, tableName }) => ({ id: number, number, seats, tableName: tableName || `Table ${number}` })
 
-export const managerTable = ({ id, number, seats, token, createdAt }) => ({
+export const managerTable = ({ id, number, seats, token, tableName, isActive, createdAt }) => ({
   id,
   number,
   seats,
   token,
+  tableName: tableName || `Table ${number}`,
+  isActive: isActive !== false,
   createdAt,
 })
 
@@ -36,6 +38,8 @@ export async function ensureShopTables(db, shop) {
       ownerId: shop.ownerId || null,
       number,
       seats,
+      tableName: legacy.tableName || `Table ${number}`,
+      isActive: true,
       token: generateTableToken(),
       createdAt: Date.now(),
     }

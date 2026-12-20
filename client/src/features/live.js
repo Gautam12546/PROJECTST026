@@ -50,7 +50,18 @@ export const useLive = create((set, get) => {
         ...overview,
         ...(slug
           ? shop
-            ? { ...emptyShop(), restaurant: shop.restaurant, menu: shop.menu, staff: shop.staff, tables: shop.tables, categories: shop.categories, shopOrders: shop.orders, serviceRequests: shop.serviceRequests || [], shopLoaded: true }
+            ? {
+                ...emptyShop(),
+                restaurant: shop.restaurant,
+                menu: shop.menu,
+                staff: shop.staff,
+                tables: shop.tables,
+                managerTables: get().managerTables,
+                categories: shop.categories,
+                shopOrders: shop.orders,
+                serviceRequests: shop.serviceRequests || [],
+                shopLoaded: true,
+              }
             : { ...emptyShop(), notFound: true }
           : emptyShop()),
         ready: true,
@@ -195,6 +206,21 @@ export const useLive = create((set, get) => {
       const created = await mutate('post', '/tables', body)
       if (created) await get().fetchTables()
       return created
+    },
+    async addTablesBulk(body) {
+      const result = await mutate('post', '/tables/bulk', body)
+      if (result) await get().fetchTables()
+      return result
+    },
+    async updateTable(id, body) {
+      const updated = await mutate('patch', '/tables/' + id, body)
+      if (updated) await get().fetchTables()
+      return updated
+    },
+    async regenerateTableToken(id) {
+      const updated = await mutate('post', '/tables/' + id + '/regenerate-token', {})
+      if (updated) await get().fetchTables()
+      return updated
     },
     async removeTable(id) {
       const ok = await mutate('delete', '/tables/' + id)
