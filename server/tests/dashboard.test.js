@@ -73,7 +73,7 @@ test('Dashboard enforces ownership, isolation, first-name-only reviews, top-5 sn
   // Place & serve an order on A with Biryani
   const o1 = (
     await post(guest, `restaurants/${slugA}/orders`)
-      .send({ type: 'dine-in', tableId: 1, note: '', payment: 'table', items: [{ id: biryani.id, qty: 2 }] })
+      .send({ type: 'dine-in', tableId: 1, customerName: 'Dash Guest', customerPhone: '9876543210', note: '', payment: 'table', items: [{ id: biryani.id, qty: 2 }] })
       .expect(201)
   ).body
   for (const s of ['preparing', 'ready', 'served']) await patch(ownerA, `restaurants/${slugA}/orders/${o1.id}`).send({ status: s }).expect(204)
@@ -81,13 +81,13 @@ test('Dashboard enforces ownership, isolation, first-name-only reviews, top-5 sn
 
   // Place another active order at Table 2 (not served yet -> busy table, NOT counted in sales)
   await post(guest, `restaurants/${slugA}/orders`)
-    .send({ type: 'dine-in', tableId: 2, note: '', payment: 'table', items: [{ id: chai.id, qty: 1 }] })
+    .send({ type: 'dine-in', tableId: 2, customerName: 'Dash Guest', customerPhone: '9876543210', note: '', payment: 'table', items: [{ id: chai.id, qty: 1 }] })
     .expect(201)
 
   // Place a cancelled order (must be skipped in sales)
   const oCancel = (
     await post(guest, `restaurants/${slugA}/orders`)
-      .send({ type: 'takeaway', note: '', payment: 'counter', items: [{ id: biryani.id, qty: 1 }] })
+      .send({ type: 'takeaway', customerName: 'Dash Guest', customerPhone: '9876543210', note: '', payment: 'counter', items: [{ id: biryani.id, qty: 1 }] })
       .expect(201)
   ).body
   await patch(guest, `restaurants/${slugA}/orders/${oCancel.id}`).send({ status: 'cancelled' }).expect(204)
@@ -95,11 +95,11 @@ test('Dashboard enforces ownership, isolation, first-name-only reviews, top-5 sn
   // Connect online payments & create an unpaid online order (must be skipped in sales) and a paid online order (must be counted!)
   await put(ownerA, `restaurants/${slugA}/payments`).send({ keyId: 'rzp_test_12345678', keySecret: 'secret-12345678' }).expect(204)
   await post(guest, `restaurants/${slugA}/orders`)
-    .send({ type: 'takeaway', note: '', payment: 'online', items: [{ id: biryani.id, qty: 1 }] })
+    .send({ type: 'takeaway', customerName: 'Dash Guest', customerPhone: '9876543210', note: '', payment: 'online', items: [{ id: biryani.id, qty: 1 }] })
     .expect(201)
   const oPaid = (
     await post(guest, `restaurants/${slugA}/orders`)
-      .send({ type: 'takeaway', note: '', payment: 'online', items: [{ id: biryani.id, qty: 1 }] })
+      .send({ type: 'takeaway', customerName: 'Dash Guest', customerPhone: '9876543210', note: '', payment: 'online', items: [{ id: biryani.id, qty: 1 }] })
       .expect(201)
   ).body
   const sig = hmac('secret-12345678', `${oPaid.payment.orderId}|pay_dash_1`)
@@ -108,7 +108,7 @@ test('Dashboard enforces ownership, isolation, first-name-only reviews, top-5 sn
   // Place & serve an order on B (must never leak into A)
   const ob = (
     await post(guest, `restaurants/${slugB}/orders`)
-      .send({ type: 'takeaway', note: '', payment: 'counter', items: [{ id: pizzaB.id, qty: 3 }] })
+      .send({ type: 'takeaway', customerName: 'Dash Guest', customerPhone: '9876543210', note: '', payment: 'counter', items: [{ id: pizzaB.id, qty: 3 }] })
       .expect(201)
   ).body
   for (const s of ['preparing', 'ready', 'served']) await patch(ownerB, `restaurants/${slugB}/orders/${ob.id}`).send({ status: s }).expect(204)
@@ -255,8 +255,8 @@ test('Stock prevents concurrent oversell, restores zero-stock availability, resp
 
   // Concurrent orders for last 2 tarts: exactly 1 succeeds, 1 gets 409 (no oversell)
   const [r1, r2] = await Promise.all([
-    post(g1, `restaurants/${slug}/orders`).send({ type: 'takeaway', note: '', payment: 'counter', items: [{ id: tart.id, qty: 2 }] }),
-    post(g2, `restaurants/${slug}/orders`).send({ type: 'takeaway', note: '', payment: 'counter', items: [{ id: tart.id, qty: 2 }] }),
+    post(g1, `restaurants/${slug}/orders`).send({ type: 'takeaway', customerName: 'Stock Guest 1', customerPhone: '9876543211', note: '', payment: 'counter', items: [{ id: tart.id, qty: 2 }] }),
+    post(g2, `restaurants/${slug}/orders`).send({ type: 'takeaway', customerName: 'Stock Guest 2', customerPhone: '9876543212', note: '', payment: 'counter', items: [{ id: tart.id, qty: 2 }] }),
   ])
   const statuses = [r1.status, r2.status].sort((a, b) => a - b)
   assert.deepEqual(statuses, [201, 409])
@@ -277,7 +277,7 @@ test('Stock prevents concurrent oversell, restores zero-stock availability, resp
   // Manual disable while stock > 0: cancelling must restore stock WITHOUT re-enabling available
   const mOrd = (
     await post(g1, `restaurants/${slug}/orders`)
-      .send({ type: 'takeaway', note: '', payment: 'counter', items: [{ id: manual.id, qty: 2 }] })
+      .send({ type: 'takeaway', customerName: 'Stock Guest 1', customerPhone: '9876543211', note: '', payment: 'counter', items: [{ id: manual.id, qty: 2 }] })
       .expect(201)
   ).body
   await patch(owner, `restaurants/${slug}/menu/${manual.id}`).send({ available: false }).expect(204)
@@ -305,7 +305,7 @@ test('Stock prevents concurrent oversell, restores zero-stock availability, resp
   await put(owner, `restaurants/${slug}/payments`).send({ keyId: 'rzp_test_ABCDEFGH', keySecret: 'secret-ABCDEFGH' }).expect(204)
   const pendingOrd = (
     await post(g1, `restaurants/${slug}/orders`)
-      .send({ type: 'takeaway', note: '', payment: 'online', items: [{ id: tart.id, qty: 2 }, { id: soup.id, qty: 1 }] })
+      .send({ type: 'takeaway', customerName: 'Stock Guest 1', customerPhone: '9876543211', note: '', payment: 'online', items: [{ id: tart.id, qty: 2 }, { id: soup.id, qty: 1 }] })
       .expect(201)
   ).body
   assert.equal((await db.collection('menu').findOne({ id: tart.id })).stock, 0)

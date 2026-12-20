@@ -119,16 +119,16 @@ test('Token route /api/t/:token resolves menu and proves table presence; legacy 
   // Dine-in order accepts tableToken (resolving table 2) AND legacy tableId (table 1)
   const byToken = (
     await post(guest, `restaurants/${slug}/orders`)
-      .send({ type: 'dine-in', tableToken: table2.token, note: '', payment: 'table', items: [{ id: dishId, qty: 1 }] })
+      .send({ type: 'dine-in', tableToken: table2.token, customerName: 'Table Guest', customerPhone: '9876543210', note: '', payment: 'table', items: [{ id: dishId, qty: 1 }] })
       .expect(201)
   ).body
   const byLegacy = (
     await post(guest, `restaurants/${slug}/orders`)
-      .send({ type: 'dine-in', tableId: 1, note: '', payment: 'table', items: [{ id: dishId, qty: 1 }] })
+      .send({ type: 'dine-in', tableId: 1, customerName: 'Table Guest', customerPhone: '9876543210', note: '', payment: 'table', items: [{ id: dishId, qty: 1 }] })
       .expect(201)
   ).body
   await post(guest, `restaurants/${slug}/orders`)
-    .send({ type: 'dine-in', tableToken: 'bad_token_123', note: '', payment: 'table', items: [{ id: dishId, qty: 1 }] })
+    .send({ type: 'dine-in', tableToken: 'bad_token_123', customerName: 'Table Guest', customerPhone: '9876543210', note: '', payment: 'table', items: [{ id: dishId, qty: 1 }] })
     .expect(400)
 
   const orders = (await owner.get(`/api/restaurants/${slug}/state`)).body.orders
@@ -147,7 +147,7 @@ test('Deleting a table refuses if open orders exist and preserves old order snap
 
   const ord = (
     await post(guest, `restaurants/${slug}/orders`)
-      .send({ type: 'dine-in', tableToken: table3.token, note: '', payment: 'table', items: [{ id: dishId, qty: 1 }] })
+      .send({ type: 'dine-in', tableToken: table3.token, customerName: 'Table Guest', customerPhone: '9876543210', note: '', payment: 'table', items: [{ id: dishId, qty: 1 }] })
       .expect(201)
   ).body
 

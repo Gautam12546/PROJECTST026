@@ -24,7 +24,7 @@ const withTokens = (shop) =>
 function view(all, slug) {
   const shop = all.shops.find((s) => s.slug === slug)
   const base = { orders: all.orders, shops: all.shops, restaurants: all.shops, shopLoaded: Boolean(shop), notFound: Boolean(slug) && !shop }
-  if (!shop) return { ...base, restaurant: {}, menu: [], tables: [], managerTables: [], categories: [], staff: [], shopOrders: [], serviceRequests: [], notifications: [], notifyProvider: 'mock' }
+  if (!shop) return { ...base, restaurant: {}, menu: [], tables: [], managerTables: [], categories: [], staff: [], shopOrders: [], awaitingPayments: [], serviceRequests: [], notifications: [], notifyProvider: 'mock' }
   const { tables: _rawTables, categories, ownerEmail: _o, plan, payments, wifiPassword, ...rest } = shop
   const managerTables = withTokens(shop)
   const tables = managerTables.map(({ number, seats }) => ({ id: number, number, seats }))
@@ -52,8 +52,9 @@ function view(all, slug) {
     managerTables,
     categories,
     staff: all.staff.filter((p) => p.restaurantSlug === slug),
-    // Orders waiting for an online payment are not the kitchen's yet.
+    // Orders waiting for an online or UPI payment are not the kitchen's yet.
     shopOrders: all.orders.filter((o) => o.restaurantSlug === slug && o.status !== 'pending_payment'),
+    awaitingPayments: all.orders.filter((o) => o.restaurantSlug === slug && o.status === 'pending_payment' && o.payment === 'upi_whatsapp'),
     serviceRequests: (all.serviceRequests || []).filter((r) => r.restaurantSlug === slug && r.status === 'open'),
     notifications: (all.notifications || []).filter((n) => n.restaurantSlug === slug).slice(0, 50),
     notifyProvider: 'mock',

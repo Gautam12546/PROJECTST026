@@ -6,7 +6,15 @@ import { id, clean, fail, restrict } from './config.js'
 import { guestOrderAuthorized, hashTrackingToken, orderActorFilter, requireOrderActor } from './guest.js'
 import { ARTS, DEFAULT_CATEGORIES, LOOK, LOOK_FALLBACK, defaultTables } from './data/seed.js'
 import { startCheckout } from './payments.js'
-import { DEFAULT_ALERTS, inr } from './notify.js'
+import {
+  DEFAULT_ALERTS,
+  DEFAULT_PAYMENT_METHODS,
+  buildUpiLink,
+  createWhatsappProvider,
+  formatAmount2,
+  inr,
+  normalizeCustomerPhone,
+} from './notify.js'
 import { DEFAULT_LOW_STOCK_THRESHOLD, DEFAULT_TIMEZONE, getDashboardStats, isValidTimezone } from './dashboard.js'
 import { expirePendingOrders, reserveOrderStock, restoreOrderStock } from './stock.js'
 import { ensureShopTables, generateTableToken, managerTable, MAX_TABLES, publicTable, syncLegacyTablesField } from './tables.js'
@@ -81,6 +89,18 @@ const alertsSchema = z
   })
   .strict()
 
+const upiIdSchema = z
+  .string()
+  .trim()
+  .regex(/^[a-zA-Z0-9._-]{2,256}@[a-zA-Z]{2,64}$/, 'Enter a valid UPI ID (e.g. name@okicici).')
+const paymentMethodsSchema = z
+  .object({
+    online: z.boolean().default(true),
+    upiWhatsapp: z.boolean().default(false),
+    counter: z.boolean().default(true),
+  })
+  .strict()
+
 const info = z.object({
   name: clean(80),
   address: clean(200),
@@ -95,6 +115,9 @@ const info = z.object({
   wifiName: z.string().trim().max(64).optional(),
   wifiPassword: z.string().trim().max(64).optional(),
   clearWifiPassword: z.boolean().optional(),
+  whatsappPhone: z.union([z.literal(''), z.string().trim().max(30)]).optional(),
+  upiId: z.union([z.literal(''), upiIdSchema]).optional(),
+  paymentMethods: paymentMethodsSchema.optional(),
   timezone: z.string().trim().min(1).max(64).refine(isValidTimezone, 'Choose a valid timezone.').optional(),
   lowStockThreshold: z.number().int().min(0).max(1000).optional(),
   alerts: alertsSchema.optional(),
@@ -119,15 +142,30 @@ const tableCreateSchema = z
     seats: z.number().int().min(1).max(30).default(4),
   })
   .strict()
+const customerNameSchema = z
+  .string()
+  .trim()
+  .min(2, 'Enter a name (2 to 60 characters).')
+  .max(60, 'Name must be 60 characters or fewer.')
+const customerPhoneSchema = z.string().trim().min(1, 'Enter your phone number.').max(30, 'Phone number is too long.')
+const paymentRefSchema = z
+  .union([
+    z.literal(''),
+    z.string().trim().regex(/^[A-Za-z0-9]{4,12}$/, 'Enter the last 4 to 12 letters/digits of the UPI reference.'),
+  ])
+  .optional()
+// Customer PII retention note: `customerName`, `customerPhone`, and `createdIpHash` exist only
+// for order fulfillment, confirmation, and receipts; purge/anonymize them on settled/cancelled
+// orders after 90 days while retaining anonymous line totals for sales reporting.
 const orderSchema = z
   .object({
     type: z.enum(['dine-in', 'takeaway']).default('dine-in'),
     note: z.string().trim().max(200).default(''),
-    payment: z.enum(['table', 'counter', 'online']),
+    payment: z.enum(['table', 'counter', 'online', 'upi_whatsapp']),
     tableId: z.number().int().nullish(),
     tableToken: tokenSchema.nullish(),
-    customerName: clean(80).optional(),
-    customerPhone: z.string().trim().max(30).optional(),
+    customerName: customerNameSchema,
+    customerPhone: customerPhoneSchema,
     items: z
       .array(z.object({ id, qty: z.number().int().min(1).max(20) }).strict())
       .min(1)
@@ -140,6 +178,7 @@ const publicName = (name = '') => {
 }
 const MAX_SHOPS_PER_OWNER = 5
 const MAX_DISHES = 300
+const MAX_PENDING_PER_ACTOR = 3
 const STAFF_INVITE_TTL_MS = 7 * 24 * 3600000
 const SERVICE_COOLDOWN_MS = 60000
 const SERVICE_TTL_MS = 24 * 3600000
@@ -164,7 +203,32 @@ export function restaurant(db, cfg, adapters = {}) {
     serviceRequests = db.collection('service_requests'),
     serviceCooldowns = db.collection('service_cooldowns')
   const noId = { projection: { _id: 0 } }
-  const noOrderSecrets = { projection: { _id: 0, guestSessionId: 0, trackingTokenHash: 0 } }
+  const noOrderSecrets = { projection: { _id: 0, guestSessionId: 0, trackingTokenHash: 0, createdIpHash: 0 } }
+  const noOrderPii = { projection: { _id: 0, guestSessionId: 0, trackingTokenHash: 0, createdIpHash: 0, customerName: 0, customerPhone: 0 } }
+  const whatsapp = adapters.notifier?.whatsapp || createWhatsappProvider(cfg, adapters)
+  const buildUpiDetails = (shop, order) => {
+    if (order?.payment !== 'upi_whatsapp' || !shop?.upiId || !shop?.whatsappPhone) return null
+    return {
+      upiId: shop.upiId,
+      whatsappPhone: shop.whatsappPhone,
+      amount: formatAmount2(order.total),
+      upiLink: buildUpiLink({ upiId: shop.upiId, shopName: shop.name, orderId: order.id, total: order.total }),
+      whatsappLink: whatsapp.buildProofLink({
+        whatsappPhone: shop.whatsappPhone,
+        shopName: shop.name,
+        orderId: order.id,
+        total: order.total,
+      }),
+    }
+  }
+  const withStaffLinks = (shop, order, { includeReceipt = false } = {}) => {
+    if (!order) return order
+    const receiptWhatsappLink =
+      includeReceipt && order.paymentStatus === 'paid' && order.customerPhone
+        ? whatsapp.buildReceiptLink({ shopName: shop.name, order })
+        : ''
+    return receiptWhatsappLink ? { ...order, receiptWhatsappLink } : order
+  }
   const load = shopLoader(db)
   const owns = restrict('owner', 'admin')
   const shopKey = (req) => `${ipKeyGenerator(req.ip)}:${String(req.params.slug || '').toLowerCase()}`
@@ -237,7 +301,7 @@ export function restaurant(db, cfg, adapters = {}) {
         req.user.role === 'staff' ? { _id: req.user.restaurantId } :
           { ownerId: req.user._id }
     const rows = await shops.find(filter).sort({ createdAt: 1 }).limit(100).toArray()
-    res.json(rows.map((s) => shapeShop(s, isManager(req.user, s))))
+    res.json(rows.map((s) => shapeShop(s, isManager(req.user, s), Date.now(), hasShopPermission(req.user, s, 'restaurant.write'))))
   })
 
   // Everything about the signed-in person that does not belong to one restaurant.
@@ -247,7 +311,7 @@ export function restaurant(db, cfg, adapters = {}) {
       if (req.guestSession) await expirePendingOrders(db, adapters.hub)
       const guestOrders = req.guestSession
         ? await orders
-            .find({ guestSessionId: req.guestSession.id }, noOrderSecrets)
+            .find({ guestSessionId: req.guestSession.id }, noOrderPii)
             .sort({ createdAt: -1 })
             .limit(200)
             .toArray()
@@ -269,14 +333,14 @@ export function restaurant(db, cfg, adapters = {}) {
         : u.role === 'staff'
           ? shops.find({ _id: u.restaurantId }).limit(1).toArray()
           : shops.find(admin ? {} : { ownerId: u._id }).sort({ createdAt: 1 }).limit(100).toArray(),
-      orders.find({ userId: u._id }, noOrderSecrets).sort({ createdAt: -1 }).limit(200).toArray(),
+      orders.find({ userId: u._id }, noOrderPii).sort({ createdAt: -1 }).limit(200).toArray(),
       admin ? db.collection('users').find({}, { projection: { _id: 0, email: 1, name: 1, role: 1 } }).limit(500).toArray() : [],
       admin ? db.collection('tickets').find({}).sort({ createdAt: -1 }).limit(50).toArray() : [],
       admin ? shops.find({}).sort({ createdAt: -1 }).limit(500).toArray() : [],
     ])
     res.json({
       viewer: u._id,
-      shops: mine.map((s) => shapeShop(s, isManager(u, s))),
+      shops: mine.map((s) => shapeShop(s, isManager(u, s), Date.now(), hasShopPermission(u, s, 'restaurant.write'))),
       orders: myOrders,
       accounts,
       tickets,
@@ -310,14 +374,28 @@ export function restaurant(db, cfg, adapters = {}) {
     const { shop, user } = req
     const manager = isManager(user, shop)
     const canReadOrders = hasShopPermission(user, shop, 'orders.read')
+    const canConfirmOrders = hasShopPermission(user, shop, 'orders.confirm')
     const canReadServices = hasShopPermission(user, shop, 'service.read')
-    if (manager) {
-      await pruneService()
+    const canWriteSettings = hasShopPermission(user, shop, 'restaurant.write')
+    if (manager || canReadOrders || canConfirmOrders) {
+      if (manager) await pruneService()
       await expirePendingOrders(db, adapters.hub, Date.now(), shop._id)
     }
-    const [items, records, team, requests, shopTables] = await Promise.all([
+    const [items, records, awaiting, team, requests, shopTables] = await Promise.all([
       menu.find({ restaurantId: shop._id }, noId).limit(MAX_DISHES).toArray(),
-      canReadOrders ? orders.find({ restaurantId: shop._id, status: { $ne: 'pending_payment' } }, noOrderSecrets).sort({ createdAt: -1 }).limit(500).toArray() : [],
+      canReadOrders
+        ? orders.find({ restaurantId: shop._id, status: { $ne: 'pending_payment' } }, noOrderSecrets).sort({ createdAt: -1 }).limit(500).toArray()
+        : [],
+      canConfirmOrders
+        ? orders
+            .find(
+              { restaurantId: shop._id, status: 'pending_payment', payment: { $in: ['upi_whatsapp', 'online'] } },
+              canReadOrders ? noOrderSecrets : noOrderPii,
+            )
+            .sort({ createdAt: 1 })
+            .limit(200)
+            .toArray()
+        : [],
       manager ? staff.find({ restaurantId: shop._id }, { projection: { _id: 0, inviteTokenHash: 0, userId: 0 } }).toArray() : [],
       canReadServices
         ? serviceRequests
@@ -329,9 +407,10 @@ export function restaurant(db, cfg, adapters = {}) {
       ensureShopTables(db, shop),
     ])
     res.json({
-      restaurant: shapeShop(shop, manager),
+      restaurant: shapeShop(shop, manager, Date.now(), canWriteSettings),
       menu: items,
-      orders: records,
+      orders: records.map((o) => withStaffLinks(shop, o, { includeReceipt: canReadOrders && canConfirmOrders })),
+      awaitingPayments: awaiting,
       staff: team,
       serviceRequests: requests,
       tables: shopTables.map(publicTable),
@@ -463,12 +542,21 @@ export function restaurant(db, cfg, adapters = {}) {
     res.json(await getDashboardStats(db, req.shop, { days }))
   })
 
-  one.post('/orders', requireOrderActor, async (req, res) => {
+  one.post('/orders', publicLimit(30), requireOrderActor, async (req, res) => {
     const { shop } = req
     if (planStatus(shop) !== 'active') fail(403, 'This restaurant is not taking orders right now.')
     const input = orderSchema.parse(req.body)
-    if (!req.user && !input.customerName) fail(400, 'Enter your name to place a guest order.')
-    if (input.payment === 'online' && !shop.payments?.keyId) fail(400, 'This restaurant does not accept online payment.')
+    const customerPhone = normalizeCustomerPhone(input.customerPhone)
+    if (!customerPhone) fail(400, 'Enter a valid 10-digit Indian mobile number or +country phone number.')
+
+    const methods = { ...DEFAULT_PAYMENT_METHODS, ...(shop.paymentMethods || {}) }
+    if (input.payment === 'online' && (!shop.payments?.keyId || !methods.online))
+      fail(400, 'This restaurant does not accept online payment.')
+    if (input.payment === 'upi_whatsapp' && (!shop.upiId || !shop.whatsappPhone || !methods.upiWhatsapp))
+      fail(400, 'This restaurant does not accept UPI + WhatsApp payment.')
+    if ((input.payment === 'counter' || input.payment === 'table') && !methods.counter)
+      fail(400, 'Pay at counter is disabled for this restaurant.')
+
     let resolvedTableId = null
     if (input.type === 'dine-in') {
       const shopTables = await ensureShopTables(db, shop)
@@ -489,12 +577,37 @@ export function restaurant(db, cfg, adapters = {}) {
     const wanted = new Map()
     for (const line of orderInput.items) wanted.set(line.id, Math.min(20, (wanted.get(line.id) || 0) + line.qty))
     await expirePendingOrders(db, adapters.hub, Date.now(), shop._id)
+
+    const isPrepaidPending = input.payment === 'online' || input.payment === 'upi_whatsapp'
+    const createdIpHash = isPrepaidPending ? hashTrackingToken(ipKeyGenerator(req.ip) || 'unknown') : null
+    if (isPrepaidPending) {
+      const [phoneCount, ipCount] = await Promise.all([
+        orders.countDocuments({
+          restaurantId: shop._id,
+          customerPhone,
+          status: 'pending_payment',
+          payment: { $in: ['online', 'upi_whatsapp'] },
+        }),
+        orders.countDocuments({
+          restaurantId: shop._id,
+          createdIpHash,
+          status: 'pending_payment',
+          payment: { $in: ['online', 'upi_whatsapp'] },
+        }),
+      ])
+      if (phoneCount >= MAX_PENDING_PER_ACTOR || ipCount >= MAX_PENDING_PER_ACTOR) {
+        fail(429, 'You already have 3 unpaid orders waiting at this restaurant. Pay or cancel one before placing another.')
+      }
+    }
+
     const reservation = await reserveOrderStock(db, shop._id, wanted.entries())
     if (!reservation.ok) fail(409, reservation.message)
     const lines = [...wanted].map(([id, qty]) => {
       const { name, price } = reservation.byId.get(id)
       return { id, qty, name, price }
     })
+    const subtotal = lines.reduce((n, l) => n + l.qty * l.price, 0)
+    const tax = 0
     const trackingToken = req.user ? null : randomBytes(32).toString('hex')
     const order = {
       ...orderInput,
@@ -507,17 +620,39 @@ export function restaurant(db, cfg, adapters = {}) {
       stockReserved: reservation.reserved,
       userId: req.user?._id || null,
       ...(req.user ? {} : { guestSessionId: req.guestSession.id, trackingTokenHash: hashTrackingToken(trackingToken) }),
+      ...(createdIpHash ? { createdIpHash } : {}),
       customerId: req.user?.email || null,
-      customerName: req.user?.name || input.customerName,
-      customerPhone: req.user?.phone || input.customerPhone || '',
+      customerName: input.customerName,
+      customerPhone,
       createdAt: Date.now(),
-      // An online order reaches the kitchen only after the guest's payment is confirmed.
-      status: input.payment === 'online' ? 'pending_payment' : 'placed',
-      ...(input.payment === 'online' ? { paymentStatus: 'unpaid' } : {}),
-      total: lines.reduce((n, l) => n + l.qty * l.price, 0),
+      // Online and UPI+WhatsApp orders reach the kitchen only after payment is verified/confirmed.
+      status: isPrepaidPending ? 'pending_payment' : 'placed',
+      ...(isPrepaidPending ? { paymentStatus: 'unpaid' } : {}),
+      subtotal,
+      tax,
+      total: subtotal + tax,
     }
     try {
       await orders.insertOne(order)
+      if (isPrepaidPending) {
+        const [phoneCount, ipCount] = await Promise.all([
+          orders.countDocuments({
+            restaurantId: shop._id,
+            customerPhone,
+            status: 'pending_payment',
+            payment: { $in: ['online', 'upi_whatsapp'] },
+          }),
+          orders.countDocuments({
+            restaurantId: shop._id,
+            createdIpHash,
+            status: 'pending_payment',
+            payment: { $in: ['online', 'upi_whatsapp'] },
+          }),
+        ])
+        if (phoneCount > MAX_PENDING_PER_ACTOR || ipCount > MAX_PENDING_PER_ACTOR) {
+          fail(429, 'You already have 3 unpaid orders waiting at this restaurant. Pay or cancel one before placing another.')
+        }
+      }
       const notifyLowStock = async () => {
         const threshold = shop.lowStockThreshold ?? DEFAULT_LOW_STOCK_THRESHOLD
         for (const d of reservation.updatedDishes || []) {
@@ -530,6 +665,15 @@ export function restaurant(db, cfg, adapters = {}) {
             })
           }
         }
+      }
+      if (input.payment === 'upi_whatsapp') {
+        adapters.hub?.emitOrder(order, 'created')
+        await notifyLowStock()
+        return res.status(201).json({
+          id: order.id,
+          upiDetails: buildUpiDetails(shop, order),
+          ...(trackingToken ? { trackingToken } : {}),
+        })
       }
       if (input.payment !== 'online') {
         adapters.hub?.emitOrder(order, 'created')
@@ -555,13 +699,106 @@ export function restaurant(db, cfg, adapters = {}) {
   })
 
   one.get('/orders/:id', requireOrderActor, async (req, res) => {
+    await expirePendingOrders(db, adapters.hub, Date.now(), req.shop._id)
     const order = await orders.findOne(
       { id: id.parse(req.params.id), restaurantId: req.shop._id, ...orderActorFilter(req) },
       noId,
     )
     if (!order || (!req.user && !guestOrderAuthorized(req, order))) fail(404, 'Order not found.')
-    const { guestSessionId: _guestSessionId, trackingTokenHash: _trackingTokenHash, ...safeOrder } = order
-    res.json(safeOrder)
+    const canReadOrders = req.user && hasShopPermission(req.user, req.shop, 'orders.read')
+    const {
+      guestSessionId: _guestSessionId,
+      trackingTokenHash: _trackingTokenHash,
+      createdIpHash: _createdIpHash,
+      customerPhone: _customerPhone,
+      customerName: _customerName,
+      ...rest
+    } = order
+    const upiDetails = buildUpiDetails(req.shop, order)
+    res.json({
+      ...rest,
+      ...(canReadOrders ? { customerName: order.customerName, customerPhone: order.customerPhone } : {}),
+      ...(upiDetails ? { upiDetails } : {}),
+    })
+  })
+
+  one.post('/orders/:id/confirm-payment', requireShopPermission('orders.confirm'), async (req, res) => {
+    const orderId = id.parse(req.params.id)
+    const body = z.object({ paymentRef: paymentRefSchema }).strict().parse(req.body || {})
+    const paymentRef = body.paymentRef ? body.paymentRef.trim() : ''
+    const now = Date.now()
+    const result = await orders.findOneAndUpdate(
+      { id: orderId, restaurantId: req.shop._id, payment: 'upi_whatsapp', status: 'pending_payment' },
+      {
+        $set: {
+          status: 'placed',
+          paymentStatus: 'paid',
+          paidAt: now,
+          confirmedBy: req.user._id,
+          confirmedByName: req.user.name,
+          confirmedAt: now,
+          ...(paymentRef ? { paymentRef } : {}),
+        },
+      },
+      { returnDocument: 'after' },
+    )
+    const updated = result?.value ?? result
+    const canReadOrders = hasShopPermission(req.user, req.shop, 'orders.read')
+    const proj = canReadOrders ? noOrderSecrets : noOrderPii
+    if (!updated) {
+      const existing = await orders.findOne({ id: orderId, restaurantId: req.shop._id }, proj)
+      if (!existing) fail(404, 'Order not found.')
+      if (existing.payment !== 'upi_whatsapp' || existing.status === 'cancelled' || existing.paymentStatus !== 'paid') {
+        fail(409, 'This order is not awaiting UPI payment confirmation.')
+      }
+      return res.json({
+        ok: true,
+        alreadyConfirmed: true,
+        order: withStaffLinks(req.shop, existing, { includeReceipt: canReadOrders }),
+      })
+    }
+
+    adapters.hub?.emitOrder(updated, 'updated')
+    const count = (updated.items || []).reduce((n, l) => n + (l.qty || 1), 0)
+    await adapters.notifier?.notify({
+      shop: req.shop,
+      type: 'newOrder',
+      eventKey: `order:${updated.id}`,
+      message: `New order #${String(updated.id).slice(-4).toUpperCase()} · ${updated.tableId ? `Table ${updated.tableId}` : 'Takeaway'} · ${count} items · ${inr(updated.total)}`,
+    })
+    const safe = await orders.findOne({ id: updated.id, restaurantId: req.shop._id }, proj)
+    res.json({
+      ok: true,
+      alreadyConfirmed: false,
+      order: withStaffLinks(req.shop, safe, { includeReceipt: canReadOrders }),
+    })
+  })
+
+  one.post('/orders/:id/reject-payment', requireShopPermission('orders.confirm'), async (req, res) => {
+    const orderId = id.parse(req.params.id)
+    const now = Date.now()
+    const result = await orders.findOneAndUpdate(
+      {
+        id: orderId,
+        restaurantId: req.shop._id,
+        status: 'pending_payment',
+        payment: { $in: ['upi_whatsapp', 'online'] },
+      },
+      {
+        $set: {
+          status: 'cancelled',
+          cancelReason: 'payment_rejected',
+          rejectedBy: req.user._id,
+          rejectedAt: now,
+        },
+      },
+      { returnDocument: 'after' },
+    )
+    const updated = result?.value ?? result
+    if (!updated) fail(409, 'Order is not awaiting payment.')
+    await restoreOrderStock(db, req.shop._id, updated.stockReserved, req.shop.lowStockThreshold ?? DEFAULT_LOW_STOCK_THRESHOLD)
+    adapters.hub?.emitOrder(updated, 'updated')
+    res.json({ ok: true })
   })
 
   one.patch('/orders/:id', requireOrderActor, async (req, res) => {
@@ -605,11 +842,32 @@ export function restaurant(db, cfg, adapters = {}) {
   // ---- Owner tools for this restaurant -----------------------------------------------------
 
   one.put('/', requireShopPermission('restaurant.write'), async (req, res) => {
-    const { categories: next, wifiName, wifiPassword, clearWifiPassword, alerts, ...rest } = info.parse(req.body)
+    const { categories: next, wifiName, wifiPassword, clearWifiPassword, whatsappPhone, upiId, paymentMethods, alerts, ...rest } = info.parse(req.body)
     if (alerts !== undefined && !isManager(req.user, req.shop)) {
       fail(403, 'Only the restaurant owner can manage alert settings.')
     }
     const patch = { ...rest, ...(next ? { categories: next } : {}) }
+    if (whatsappPhone !== undefined) {
+      if (whatsappPhone === '') {
+        patch.whatsappPhone = ''
+      } else {
+        const normalized = normalizeCustomerPhone(whatsappPhone)
+        if (!normalized) fail(400, 'Enter restaurant WhatsApp phone in 10-digit Indian or +country format.')
+        patch.whatsappPhone = normalized
+      }
+    }
+    if (upiId !== undefined) patch.upiId = upiId
+    const nextWhatsappPhone = patch.whatsappPhone !== undefined ? patch.whatsappPhone : req.shop.whatsappPhone || ''
+    const nextUpiId = patch.upiId !== undefined ? patch.upiId : req.shop.upiId || ''
+    if (paymentMethods !== undefined) {
+      if (!paymentMethods.online && !paymentMethods.upiWhatsapp && !paymentMethods.counter) {
+        fail(400, 'Keep at least one payment method enabled.')
+      }
+      if (paymentMethods.upiWhatsapp && (!nextWhatsappPhone || !nextUpiId)) {
+        fail(400, 'Save both a restaurant WhatsApp number and a UPI ID before enabling UPI + WhatsApp.')
+      }
+      patch.paymentMethods = paymentMethods
+    }
     if (wifiName !== undefined) {
       patch.wifiName = wifiName
       if (wifiName === '') patch.wifiPassword = ''

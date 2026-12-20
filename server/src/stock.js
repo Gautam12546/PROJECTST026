@@ -77,7 +77,7 @@ export async function restoreOrderStock(db, shopId, stockReserved = [], threshol
 }
 
 /**
- * Cancels unpaid online orders older than 30 minutes and restores their reserved stock.
+ * Cancels unpaid online or UPI orders older than 30 minutes and restores their reserved stock.
  * Uses an atomic `status: 'pending_payment'` filter so concurrent calls never double-restore.
  */
 export async function expirePendingOrders(db, hub = null, now = Date.now(), shopId = null) {

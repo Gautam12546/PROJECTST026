@@ -1,11 +1,13 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
-import { Check, Star } from 'lucide-react'
+import { QRCodeSVG } from 'qrcode.react'
+import { Check, ExternalLink, MessageCircle, Star } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { useAuth } from '@contexts/AuthContext'
 import { useRestaurant, orderPlace } from '@features/store'
 import { PageHeader, EmptyState, StatusBadge } from '@components/ui/kit'
 import { clock, inr, shortId } from '@utils/format'
+import { formatAmount2, PENDING_UPI_MESSAGE } from '@utils/customer'
 import { payForOrder } from '@features/shops'
 import { DEMO_MODE } from '@services/config'
 import api from '@services/api'
@@ -21,6 +23,7 @@ export default function OrderDetail() {
   const [stars, setStars] = useState(0)
   const [review, setReview] = useState('')
   const [paying, setPaying] = useState(false)
+  const [serverOrder, setServerOrder] = useState(null)
   const [guestAccess, setGuestAccess] = useState({ verified: false, error: '' })
   const guestDining = !user && getGuestDiningContext()
   const summary = orders.find((o) =>
@@ -28,34 +31,68 @@ export default function OrderDetail() {
     (user || !guestDining || o.restaurantSlug === guestDining.slug) &&
     (user ? o.customerId === user.email : !DEMO_MODE || o.guestSessionId === guestSession?.id),
   )
-  const accountOrder = user ? orders.find((o) => o.id === orderId && o.customerId === user.email) : null
+  const trackingToken = !user && !DEMO_MODE ? getGuestTrackingToken(orderId) : null
+
+  const fetchOrderDetail = useCallback(async () => {
+    if (DEMO_MODE || !summary?.restaurantSlug) return null
+    if (!user) {
+      if (!guestSession) return null
+      if (!trackingToken) {
+        setGuestAccess({ verified: false, error: 'This browser does not have the secure tracking token for this order.' })
+        return null
+      }
+      const res = await api.get(`/restaurants/${summary.restaurantSlug}/orders/${orderId}`, {
+        headers: { 'X-Order-Tracking-Token': trackingToken },
+      })
+      return res.data
+    }
+    const res = await api.get(`/restaurants/${summary.restaurantSlug}/orders/${orderId}`)
+    return res.data
+  }, [orderId, summary?.restaurantSlug, user, guestSession, trackingToken])
+
   useEffect(() => {
-    if (user || DEMO_MODE || !guestSession || !summary?.restaurantSlug) return
-    const trackingToken = getGuestTrackingToken(orderId)
-    if (!trackingToken) {
+    if (DEMO_MODE || !summary?.restaurantSlug) return
+    if (!user && !guestSession) return
+    if (!user && !trackingToken) {
       setGuestAccess({ verified: false, error: 'This browser does not have the secure tracking token for this order.' })
       return
     }
     let active = true
-    setGuestAccess({ verified: false, error: '' })
-    api
-      .get(`/restaurants/${summary.restaurantSlug}/orders/${orderId}`, {
-        headers: { 'X-Order-Tracking-Token': trackingToken },
+    setGuestAccess((prev) => (prev.verified ? prev : { verified: false, error: '' }))
+    fetchOrderDetail()
+      .then((data) => {
+        if (!active || !data) return
+        setServerOrder(data)
+        if (!user) setGuestAccess({ verified: true, error: '' })
       })
-      .then(() => active && setGuestAccess({ verified: true, error: '' }))
-      .catch((e) => active && setGuestAccess({ verified: false, error: e.message }))
+      .catch((e) => {
+        if (!active) return
+        setServerOrder(null)
+        if (!user) setGuestAccess({ verified: false, error: e.message })
+      })
     return () => {
       active = false
     }
-  }, [user, guestSession, orderId, summary?.restaurantSlug])
-  const order = user ? accountOrder : DEMO_MODE ? summary : guestAccess.verified ? summary : null
+  }, [fetchOrderDetail, user, guestSession, trackingToken, summary?.restaurantSlug, summary?.status, summary?.paymentStatus])
+
+  const order = user ? (serverOrder || summary) : DEMO_MODE ? summary : guestAccess.verified ? (serverOrder || summary) : null
+
+  useEffect(() => {
+    if (DEMO_MODE || !order || order.status !== 'pending_payment') return
+    const timer = setInterval(() => {
+      fetchOrderDetail()
+        .then((data) => data && setServerOrder(data))
+        .catch(() => {})
+    }, 4000)
+    return () => clearInterval(timer)
+  }, [fetchOrderDetail, order])
+
   if (!order) {
     if (!user && guestSession && summary && !guestAccess.error)
       return <p className="panel p-6 text-sm text-restro-text-secondary" role="status">Verifying your secure order link…</p>
     return <EmptyState title="Order not found" text={guestAccess.error || 'It may belong to another account or browser.'} to="/customer/orders" action="Back to my orders" />
   }
-  const trackingToken = !user && !DEMO_MODE ? getGuestTrackingToken(order.id) : null
-  const receiptDate = new Date(order.createdAt).toLocaleString('en-IN', {
+  const receiptDate = new Date(order.confirmedAt || order.paidAt || order.createdAt).toLocaleString('en-IN', {
     dateStyle: 'medium',
     timeStyle: 'short',
   })
@@ -72,6 +109,18 @@ export default function OrderDetail() {
     toast.success('Order cancelled')
   }
   const stage = STAGES.findIndex(([s]) => s === order.status)
+  const paymentLabel =
+    order.paymentStatus === 'paid'
+      ? order.payment === 'upi_whatsapp'
+        ? `Paid via UPI${order.paymentRef ? ` (Ref: ${order.paymentRef})` : ''}`
+        : 'Paid online'
+      : order.payment === 'upi_whatsapp'
+        ? 'Waiting for restaurant payment confirmation'
+        : order.payment === 'online'
+          ? 'Awaiting online payment'
+          : order.payment === 'table'
+            ? 'Pay at the table'
+            : 'Cash at the counter'
 
   return (
     <>
@@ -82,7 +131,48 @@ export default function OrderDetail() {
         </div>
       </PageHeader>
 
-      {order.status === 'pending_payment' && (
+      {order.status === 'pending_payment' && order.payment === 'upi_whatsapp' && (
+        <section className="panel p-6 border-restro-gold/40 print:hidden" aria-label="UPI payment waiting confirmation">
+          <h2 className="font-display text-heading-md">{PENDING_UPI_MESSAGE}</h2>
+          <p className="text-restro-text-secondary mt-1">
+            Pay exactly <span className="font-mono font-semibold text-restro-text-primary">₹{order.upiDetails?.amount || formatAmount2(order.total)}</span> via UPI to{' '}
+            <span className="font-mono font-semibold text-restro-text-primary">{order.upiDetails?.upiId || 'the restaurant UPI ID'}</span>, then message the restaurant on WhatsApp. Your receipt updates here once confirmed.
+          </p>
+          {order.upiDetails && (
+            <div className="mt-5 grid gap-5 sm:grid-cols-[auto_1fr] items-center">
+              <div className="bg-white p-3 rounded-xl inline-block w-fit">
+                <QRCodeSVG value={order.upiDetails.upiLink} size={148} />
+              </div>
+              <div className="space-y-3">
+                <p className="text-xs text-restro-text-muted">Order {shortId(order.id)} · Amount ₹{order.upiDetails.amount} · UPI ID <span className="font-mono">{order.upiDetails.upiId}</span></p>
+                <div className="flex flex-wrap gap-3">
+                  <a href={order.upiDetails.upiLink} className="btn-primary">
+                    <ExternalLink size={16} aria-hidden="true" /> Open UPI app
+                  </a>
+                  {order.upiDetails.whatsappLink && (
+                    <a
+                      href={order.upiDetails.whatsappLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn-secondary"
+                    >
+                      <MessageCircle size={16} aria-hidden="true" /> Send payment message on WhatsApp
+                    </a>
+                  )}
+                  <button type="button" className="btn-ghost text-restro-error" onClick={cancel}>Cancel order</button>
+                </div>
+              </div>
+            </div>
+          )}
+          {!order.upiDetails && (
+            <div className="mt-4">
+              <button type="button" className="btn-secondary" onClick={cancel}>Cancel order</button>
+            </div>
+          )}
+        </section>
+      )}
+
+      {order.status === 'pending_payment' && order.payment !== 'upi_whatsapp' && (
         <section className="panel p-6 border-restro-gold/40 print:hidden" aria-label="Payment needed">
           <h2 className="font-display text-heading-md">Payment needed</h2>
           <p className="text-restro-text-secondary mt-1">
@@ -113,21 +203,23 @@ export default function OrderDetail() {
 
       <div className="panel p-6 mt-6">
         <header className="border-b border-restro-border pb-4 mb-4">
-          <p className="font-display text-heading-md">{order.restaurantName}</p>
-          <p className="text-sm text-restro-text-secondary mt-1">Order {order.id} · {orderPlace(order)} · {receiptDate}</p>
+          <p className="font-display text-heading-md">{order.paymentStatus === 'paid' ? `Receipt · ${order.restaurantName}` : order.restaurantName}</p>
+          <p className="text-sm text-restro-text-secondary mt-1">Order {shortId(order.id)} ({order.id}) · {orderPlace(order)} · {receiptDate}</p>
         </header>
         <ul className="space-y-2">
-          {order.items.map((i) => <li key={i.id} className="flex justify-between"><span>{i.qty} × {i.name}</span><span className="font-mono">{inr(i.qty * i.price)}</span></li>)}
+          {order.items.map((i) => <li key={i.id} className="flex justify-between"><span>{i.qty} × {i.name}</span><span className="font-mono">₹{formatAmount2(i.qty * i.price)}</span></li>)}
         </ul>
-        <div className="flex justify-between border-t border-restro-border mt-4 pt-4 font-semibold"><span>Total</span><span className="font-mono">{inr(order.total)}</span></div>
+        <div className="flex justify-between text-sm text-restro-text-secondary mt-4 pt-3 border-t border-restro-border">
+          <span>Tax</span>
+          <span className="font-mono">₹{formatAmount2(order.tax ?? 0)}</span>
+        </div>
+        <div className="flex justify-between mt-2 font-semibold"><span>Total</span><span className="font-mono">₹{formatAmount2(order.total)}</span></div>
         {order.note && <p className="text-sm text-restro-text-secondary mt-3">Note: {order.note}</p>}
-        <p className="text-sm text-restro-text-secondary mt-3">
-          Payment: {order.paymentStatus === 'paid' ? 'Paid online' : order.payment === 'online' ? 'Awaiting online payment' : order.payment === 'table' ? 'Pay at the table' : 'Cash at the counter'}
-        </p>
+        <p className="text-sm text-restro-text-secondary mt-3">Payment: {paymentLabel}</p>
       </div>
 
       {order.status === 'placed' && order.paymentStatus === 'paid' && (
-        <p className="text-sm text-restro-text-secondary mt-6 print:hidden">Paid online. To cancel or get a refund, ask the restaurant.</p>
+        <p className="text-sm text-restro-text-secondary mt-6 print:hidden">Payment confirmed. Contact the restaurant for any refund request.</p>
       )}
       {order.status === 'placed' && order.paymentStatus !== 'paid' && (
         <button className="btn-secondary mt-6 print:hidden" onClick={cancel}>Cancel order</button>

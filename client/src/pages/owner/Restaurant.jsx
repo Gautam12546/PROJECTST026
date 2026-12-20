@@ -2,6 +2,8 @@ import { useState } from 'react'
 import toast from 'react-hot-toast'
 import { PageHeader, Field } from '@components/ui/kit'
 import { useRestaurant } from '@features/store'
+import { useAuth } from '@contexts/AuthContext'
+import { normalizeCustomerPhone, UPI_ID_RE } from '@utils/customer'
 
 const FIELDS = [
   ['name', 'Restaurant name', 'text', true],
@@ -43,6 +45,8 @@ const ALERT_OPTIONS = [
 ]
 
 export default function OwnerRestaurant() {
+  const { user } = useAuth()
+  const isOwnerOrAdmin = user?.role !== 'staff'
   const { restaurant, categories, updateRestaurant } = useRestaurant()
   const [form, setForm] = useState({
     tagline: '',
@@ -50,9 +54,17 @@ export default function OwnerRestaurant() {
     email: '',
     about: '',
     wifiName: '',
+    whatsappPhone: '',
+    upiId: '',
     timezone: 'Asia/Kolkata',
     lowStockThreshold: 5,
     ...restaurant,
+    paymentMethods: {
+      online: true,
+      upiWhatsapp: false,
+      counter: true,
+      ...(restaurant.paymentMethods || {}),
+    },
     alerts: {
       ...DEFAULT_ALERTS,
       ...(restaurant.alerts || {}),
@@ -63,6 +75,11 @@ export default function OwnerRestaurant() {
   })
   const [cats, setCats] = useState(categories.join(', '))
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value })
+  const togglePaymentMethod = (k) => (e) =>
+    setForm((f) => ({
+      ...f,
+      paymentMethods: { ...f.paymentMethods, [k]: e.target.checked },
+    }))
   const setAlert = (k) => (e) => setForm((f) => ({ ...f, alerts: { ...f.alerts, [k]: e.target.value } }))
   const toggleAlertEvent = (k) => (e) =>
     setForm((f) => ({
@@ -77,12 +94,31 @@ export default function OwnerRestaurant() {
         className="panel p-6 space-y-5 max-w-2xl"
         onSubmit={async (e) => {
           e.preventDefault()
-          const { slug: _slug, id: _id, plan: _plan, acceptingOrders: _a, suspended: _s, createdAt: _c, onlinePayments: _op, payments: _p, hasWifi: _hw, hasWifiPassword: _hwp, ...info } = form
+          const { slug: _slug, id: _id, plan: _plan, acceptingOrders: _a, suspended: _s, createdAt: _c, onlinePayments: _op, payments: _p, hasWifi: _hw, hasWifiPassword: _hwp, alerts, ...info } = form
           const list = [...new Set(cats.split(',').map((c) => c.trim()).filter(Boolean))]
           if (!list.length) return toast.error('Add at least one menu category')
+          const rawWa = (info.whatsappPhone || '').trim()
+          const normalizedWa = rawWa ? normalizeCustomerPhone(rawWa) : ''
+          if (rawWa && !normalizedWa) return toast.error('Enter WhatsApp phone in 10-digit Indian or +country format.')
+          const trimmedUpi = (info.upiId || '').trim()
+          if (trimmedUpi && !UPI_ID_RE.test(trimmedUpi)) return toast.error('Enter a valid UPI ID (e.g. name@okicici).')
+          const methods = info.paymentMethods || { online: true, upiWhatsapp: false, counter: true }
+          if (!methods.online && !methods.upiWhatsapp && !methods.counter) return toast.error('Keep at least one payment method enabled.')
+          if (methods.upiWhatsapp && (!normalizedWa || !trimmedUpi)) {
+            return toast.error('Save both WhatsApp number and UPI ID before enabling UPI + WhatsApp.')
+          }
           const threshold = Math.max(0, Math.min(1000, Math.round(Number(info.lowStockThreshold ?? 5))))
-          if ((await updateRestaurant({ ...info, lowStockThreshold: threshold, categories: list })) === false) return
-          setForm((f) => ({ ...f, wifiPassword: '', clearWifiPassword: false }))
+          const payload = {
+            ...info,
+            whatsappPhone: normalizedWa,
+            upiId: trimmedUpi,
+            paymentMethods: methods,
+            lowStockThreshold: threshold,
+            categories: list,
+            ...(isOwnerOrAdmin ? { alerts } : {}),
+          }
+          if ((await updateRestaurant(payload)) === false) return
+          setForm((f) => ({ ...f, whatsappPhone: normalizedWa, upiId: trimmedUpi, wifiPassword: '', clearWifiPassword: false }))
           toast.success('Details saved')
         }}
       >
@@ -149,6 +185,59 @@ export default function OwnerRestaurant() {
         )}
         <div className="pt-4 border-t border-restro-border space-y-4">
           <div>
+            <h2 className="font-display text-heading-sm">Customer payments & WhatsApp</h2>
+            <p className="text-xs text-restro-text-muted mt-0.5">
+              Choose how guests can pay at checkout and set your UPI ID + WhatsApp number for click-to-chat confirmation.
+            </p>
+          </div>
+          <div className="grid gap-5 sm:grid-cols-2">
+            <Field label="Restaurant WhatsApp number" id="whatsappPhone">
+              <input
+                id="whatsappPhone"
+                type="tel"
+                className="input font-mono"
+                maxLength={30}
+                placeholder="+919876543210"
+                value={form.whatsappPhone ?? ''}
+                onChange={set('whatsappPhone')}
+              />
+            </Field>
+            <Field label="UPI ID" id="upiId">
+              <input
+                id="upiId"
+                type="text"
+                className="input font-mono"
+                maxLength={120}
+                placeholder="restaurant@okicici"
+                value={form.upiId ?? ''}
+                onChange={set('upiId')}
+              />
+            </Field>
+          </div>
+          <fieldset>
+            <legend className="label">Enabled checkout payment methods</legend>
+            <div className="grid gap-2.5 sm:grid-cols-3">
+              {[
+                ['online', 'Online (Razorpay)'],
+                ['upiWhatsapp', 'UPI + WhatsApp'],
+                ['counter', 'Pay at counter'],
+              ].map(([key, label]) => (
+                <label key={key} className="flex items-center gap-2 text-sm text-restro-text-secondary">
+                  <input
+                    type="checkbox"
+                    className="accent-restro-gold"
+                    checked={Boolean(form.paymentMethods?.[key])}
+                    onChange={togglePaymentMethod(key)}
+                  />
+                  {label}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        </div>
+        {isOwnerOrAdmin && (
+        <div className="pt-4 border-t border-restro-border space-y-4">
+          <div>
             <h2 className="font-display text-heading-sm">Owner alerts (WhatsApp)</h2>
             <p className="text-xs text-restro-text-muted mt-0.5">
               Simulated: not sent to WhatsApp in mock mode. Clear the phone number to stop alerts and mask saved numbers.
@@ -193,6 +282,7 @@ export default function OwnerRestaurant() {
             </div>
           </fieldset>
         </div>
+        )}
         <Field label="About" id="about"><textarea id="about" rows="4" className="input" value={form.about ?? ''} onChange={set('about')} /></Field>
         <button className="btn-primary">Save details</button>
       </form>

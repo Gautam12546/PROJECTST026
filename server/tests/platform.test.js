@@ -121,7 +121,7 @@ test('Each restaurant has its own menu, tables and orders; owners cannot touch e
   await patch(a, `restaurants/${sa}/menu/${menuA[0].id}`).send({ price: 160 }).expect(204)
 
   const diner = await who('hungry')
-  const order = { type: 'dine-in', tableId: 2, note: '', payment: 'table', items: [{ id: menuA[0].id, qty: 2 }] }
+  const order = { type: 'dine-in', tableId: 2, customerName: 'Hungry Diner', customerPhone: '9876543210', note: '', payment: 'table', items: [{ id: menuA[0].id, qty: 2 }] }
   await post(diner, `restaurants/${sb}/orders`).send(order).expect(409) // A's dish is not on B's menu
   const placed = (await post(diner, `restaurants/${sa}/orders`).send(order).expect(201)).body
   await post(diner, `restaurants/${sa}/orders`).send({ ...order, tableId: 99 }).expect(400)
@@ -182,7 +182,7 @@ test('Owner staff invites are single-use, restaurant-scoped, permission-limited,
 
   await post(ownerA, `restaurants/${slugA}/menu`).send(dish({ name: 'Stocked curry', stock: 3 })).expect(201)
   const dishId = (await ownerA.get(`/api/restaurants/${slugA}/state`)).body.menu[0].id
-  const orderBody = { type: 'dine-in', tableId: 1, note: '', payment: 'counter', items: [{ id: dishId, qty: 1 }] }
+  const orderBody = { type: 'dine-in', tableId: 1, customerName: 'Staff Diner', customerPhone: '9876543210', note: '', payment: 'counter', items: [{ id: dishId, qty: 1 }] }
   const rejected = (await post(diner, `restaurants/${slugA}/orders`).send(orderBody).expect(201)).body
   await patch(ownerA, `restaurants/${slugA}/orders/${rejected.id}`).send({ status: 'cancelled' }).expect(204)
   assert.equal((await ownerA.get(`/api/restaurants/${slugA}/state`)).body.menu[0].stock, 3)
@@ -268,7 +268,7 @@ test('Reviews belong to the restaurant that was rated', async () => {
     s2 = await openShop(o2, 'Review Two')
   await post(o1, `restaurants/${s1}/menu`).send(dish({ name: 'Plain rice' })).expect(201)
   const dishId = (await request(app).get(`/api/restaurants/${s1}/state`)).body.menu[0].id
-  const { body } = await post(guest, `restaurants/${s1}/orders`).send({ type: 'takeaway', note: '', payment: 'counter', items: [{ id: dishId, qty: 1 }] }).expect(201)
+  const { body } = await post(guest, `restaurants/${s1}/orders`).send({ type: 'takeaway', customerName: 'Reviewer Guest', customerPhone: '9876543210', note: '', payment: 'counter', items: [{ id: dishId, qty: 1 }] }).expect(201)
   for (const status of ['preparing', 'ready', 'served']) await patch(o1, `restaurants/${s1}/orders/${body.id}`).send({ status }).expect(204)
   await patch(guest, `restaurants/${s2}/orders/${body.id}`).send({ rating: 5 }).expect(409)
   await patch(guest, `restaurants/${s1}/orders/${body.id}`).send({ rating: 4, review: 'Lovely rice.' }).expect(204)
@@ -288,7 +288,7 @@ test('When the plan runs out, ordering stops but the owner keeps access; the adm
   const slug = await openShop(owner, 'Lapse Diner')
   await post(owner, `restaurants/${slug}/menu`).send(dish()).expect(201)
   const id = (await request(app).get(`/api/restaurants/${slug}/state`)).body.menu[0].id
-  const order = { type: 'takeaway', note: '', payment: 'counter', items: [{ id, qty: 1 }] }
+  const order = { type: 'takeaway', customerName: 'Late Guest', customerPhone: '9876543210', note: '', payment: 'counter', items: [{ id, qty: 1 }] }
   await post(guest, `restaurants/${slug}/orders`).send(order).expect(201)
   await db.collection('restaurants').updateOne({ slug }, { $set: { 'plan.paidUntil': Date.now() - 1000 } })
   await post(guest, `restaurants/${slug}/orders`).send(order).expect(403)
@@ -400,7 +400,7 @@ test('Online order payments settle into the restaurant that took the order, usin
     return (await request(papp).get(`/api/restaurants/${slug}/state`)).body.menu[0].id
   }
   const [da, dbb] = [await dishOf(ownerA, sa), await dishOf(ownerB, sb)]
-  const order = (id, extra = {}) => ({ type: 'dine-in', tableId: 1, note: '', payment: 'online', items: [{ id, qty: 2 }], ...extra })
+  const order = (id, extra = {}) => ({ type: 'dine-in', tableId: 1, customerName: 'Online Payer', customerPhone: '9876543210', note: '', payment: 'online', items: [{ id, qty: 2 }], ...extra })
 
   // Not possible until the restaurant connects its own account.
   await post(diner, `restaurants/${sa}/orders`).send(order(da)).expect(400)
@@ -536,7 +536,8 @@ test('Guest checkout persists isolated sessions and tracking tokens across cash 
     type: 'dine-in',
     tableId: 1,
     payment,
-    customerName,
+    ...(customerName ? { customerName } : {}),
+    customerPhone: '9876543210',
     items: [{ id, qty: 1 }],
   })
   await post(request(gapp), `restaurants/${slug}/orders`).send(orderBody('counter', 'No session')).expect(401)

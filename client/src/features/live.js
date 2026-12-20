@@ -20,7 +20,7 @@ const remember = (slug, cart) => {
   }
 }
 // Everything that belongs to one restaurant. Reset whenever the restaurant changes.
-const emptyShop = () => ({ restaurant: {}, menu: [], staff: [], tables: [], managerTables: [], categories: [], shopOrders: [], serviceRequests: [], notifications: [], notifyProvider: 'mock', dashboard: null, shopLoaded: false, notFound: false })
+const emptyShop = () => ({ restaurant: {}, menu: [], staff: [], tables: [], managerTables: [], categories: [], shopOrders: [], awaitingPayments: [], serviceRequests: [], notifications: [], notifyProvider: 'mock', dashboard: null, shopLoaded: false, notFound: false })
 const emptyAccount = () => ({ orders: [], shops: [], restaurants: [], accounts: [], tickets: [] })
 
 let generation = 0,
@@ -50,7 +50,7 @@ export const useLive = create((set, get) => {
         ...overview,
         ...(slug
           ? shop
-            ? { ...emptyShop(), restaurant: shop.restaurant, menu: shop.menu, staff: shop.staff, tables: shop.tables, categories: shop.categories, shopOrders: shop.orders, serviceRequests: shop.serviceRequests || [], shopLoaded: true }
+            ? { ...emptyShop(), restaurant: shop.restaurant, menu: shop.menu, staff: shop.staff, tables: shop.tables, categories: shop.categories, shopOrders: shop.orders, awaitingPayments: shop.awaitingPayments || [], serviceRequests: shop.serviceRequests || [], shopLoaded: true }
             : { ...emptyShop(), notFound: true }
           : emptyShop()),
         ready: true,
@@ -152,6 +152,9 @@ export const useLive = create((set, get) => {
       return order
     },
     setStatus: (id, status) => mutate('patch', '/orders/' + id, { status }),
+    confirmOrderPayment: (id, paymentRef = '') =>
+      mutate('post', `/orders/${id}/confirm-payment`, paymentRef ? { paymentRef } : {}),
+    rejectOrderPayment: (id) => mutate('post', `/orders/${id}/reject-payment`, {}),
     async updateGuestOrderStatus(slug, id, status, trackingToken) {
       try {
         await api.patch(

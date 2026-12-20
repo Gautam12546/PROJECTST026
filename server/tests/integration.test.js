@@ -111,7 +111,7 @@ test('Sessions, origin protection, role restrictions and logout', async () => {
   await a.get('/api/auth/me').expect(401)
 })
 test('The server prices dishes, prevents cross-user reads and enforces kitchen transitions', async () => {
-  const input = { type: 'dine-in', tableId: 1, note: '', payment: 'table', items: [{ id: 'spice-route-m1', qty: 2 }] }
+  const input = { type: 'dine-in', tableId: 1, customerName: 'Alice Diner', customerPhone: '9876543210', note: '', payment: 'table', items: [{ id: 'spice-route-m1', qty: 2 }] }
   await post(alice, 'restaurants/spice-route/orders')
     .send({ ...input, total: 1 })
     .expect(400)
@@ -240,7 +240,7 @@ test('Navigation is allowlisted for each role', async () => {
 })
 
 test('Takeaway orders need no table, duplicate lines are merged, and bad tables are rejected', async () => {
-  const base = { note: '', payment: 'counter' }
+  const base = { note: '', payment: 'counter', customerName: 'Alice Diner', customerPhone: '9876543210' }
   await post(alice, 'restaurants/spice-route/orders').send({ ...base, type: 'dine-in', tableId: 99, items: [{ id: 'spice-route-m1', qty: 1 }] }).expect(400)
   await post(alice, 'restaurants/spice-route/orders').send({ ...base, type: 'dine-in', items: [{ id: 'spice-route-m1', qty: 1 }] }).expect(400)
   const { body } = await post(alice, 'restaurants/spice-route/orders')
@@ -258,7 +258,7 @@ test('Public state exposes tables and categories; reviews list only real written
   const empty = (await request(app).get('/api/restaurants/spice-route/reviews').expect(200)).body
   assert.equal(empty.reviews.length, 0)
   const { body } = await post(alice, 'restaurants/spice-route/orders')
-    .send({ type: 'takeaway', note: '', payment: 'counter', items: [{ id: 'spice-route-m9', qty: 1 }] })
+    .send({ type: 'takeaway', customerName: 'Alice Diner', customerPhone: '9876543210', note: '', payment: 'counter', items: [{ id: 'spice-route-m9', qty: 1 }] })
     .expect(201)
   await post(owner, 'restaurants/spice-route/orders').send({}).expect(400)
   const step = (status) => owner.patch('/api/restaurants/spice-route/orders/' + body.id).set('Origin', cfg.APP_ORIGIN).send({ status })

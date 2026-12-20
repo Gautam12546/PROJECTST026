@@ -101,7 +101,7 @@ test('Restaurant details, payments and cancelling come from that restaurant', as
 
 test('Orders: guests see only their own; only the restaurant owner sees its kitchen queue', async () => {
   assert.match((await ask(guest, 'Show my recent orders', A)).answer, /no orders/)
-  const order = { type: 'dine-in', tableId: 2, note: '', payment: 'table', items: [{ id: menuA.find((m) => m.name === 'Paneer Tikka').id, qty: 2 }] }
+  const order = { type: 'dine-in', tableId: 2, customerName: 'Guest Diner', customerPhone: '9876543210', note: '', payment: 'table', items: [{ id: menuA.find((m) => m.name === 'Paneer Tikka').id, qty: 2 }] }
   const placed = (await post(guest, `restaurants/${A}/orders`).send(order).expect(201)).body
   const mine = await ask(guest, 'What’s the status of my last order?', A, 'orders')
   assert.match(mine.answer, new RegExp(placed.id.slice(-4).toUpperCase()))
@@ -129,7 +129,7 @@ test('Anonymous table guests can use restaurant-scoped AI without exposing anoth
   const dishId = menuA.find((m) => m.name === 'Paneer Tikka').id
   const order = (
     await post(anonymous, `restaurants/${A}/orders`)
-      .send({ type: 'dine-in', tableId, note: '', payment: 'table', customerName: 'Anonymous diner', items: [{ id: dishId, qty: 1 }] })
+      .send({ type: 'dine-in', tableId, note: '', payment: 'table', customerName: 'Anonymous diner', customerPhone: '9876543211', items: [{ id: dishId, qty: 1 }] })
       .expect(201)
   ).body
 

@@ -29,6 +29,11 @@ export async function indexes(db) {
     db.collection('orders').createIndex({ id: 1 }, { unique: true }),
     db.collection('orders').createIndex({ restaurantId: 1, createdAt: -1 }),
     db.collection('orders').createIndex({ restaurantId: 1, status: 1, createdAt: -1 }),
+    // Supports per-phone / per-IP unpaid order caps (stock-hoarding guard).
+    // Retention policy note: purge or anonymize `customerName`, `customerPhone`, and `createdIpHash`
+    // from settled/cancelled orders after 90 days while retaining anonymous line totals for reporting.
+    db.collection('orders').createIndex({ restaurantId: 1, customerPhone: 1, status: 1 }, { sparse: true }),
+    db.collection('orders').createIndex({ restaurantId: 1, createdIpHash: 1, status: 1 }, { sparse: true }),
     db.collection('orders').createIndex({ guestSessionId: 1, createdAt: -1 }, { sparse: true }),
     db.collection('orders').createIndex({ status: 1, createdAt: 1 }),
     db.collection('orders').createIndex({ userId: 1, createdAt: -1 }),

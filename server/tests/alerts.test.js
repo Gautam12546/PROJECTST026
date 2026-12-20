@@ -102,7 +102,7 @@ test('Alerts enforce authorisation, phone validation, test-alert hourly limit, p
 
   // Trigger new order + waiter + bill alerts; verify short, customer-PII-free payloads + simulated notice
   await post(guest, `restaurants/${slugA}/orders`)
-    .send({ type: 'dine-in', tableToken: table1Token, note: 'Extra spicy for Secret DinerName', payment: 'table', items: [{ id: dishId, qty: 1 }] })
+    .send({ type: 'dine-in', tableToken: table1Token, customerName: 'Secret DinerName', customerPhone: '+919876501111', note: 'Extra spicy for Secret DinerName', payment: 'table', items: [{ id: dishId, qty: 1 }] })
     .expect(201)
   await post(request(app), `restaurants/${slugA}/table-service`).send({ tableToken: table1Token, type: 'waiter' }).expect(201)
   await post(request(app), `restaurants/${slugA}/table-service`).send({ tableToken: table1Token, type: 'bill' }).expect(201)
@@ -136,7 +136,7 @@ test('Alerts enforce authorisation, phone validation, test-alert hourly limit, p
     })
     .expect(204)
   await post(guest, `restaurants/${slugA}/orders`)
-    .send({ type: 'takeaway', note: '', payment: 'counter', items: [{ id: dishId, qty: 1 }] })
+    .send({ type: 'takeaway', customerName: 'Secret DinerName', customerPhone: '+919876501111', note: '', payment: 'counter', items: [{ id: dishId, qty: 1 }] })
     .expect(201)
   const afterRemove = (await ownerA.get(`/api/restaurants/${slugA}/notifications`).expect(200)).body.notifications
   assert.equal(afterRemove.length, 7) // 3 events + 4 tests; the post-removal order was not sent
@@ -165,15 +165,15 @@ test('Low-stock dedupe resets after restocking above threshold, 30-day pruning r
   const kebabId = (await request(app).get(`/api/restaurants/${slug}/state`)).body.menu[0].id
 
   // Drops from 7 -> 4 (<= 5): 1 low-stock alert
-  await post(guest, `restaurants/${slug}/orders`).send({ type: 'takeaway', note: '', payment: 'counter', items: [{ id: kebabId, qty: 3 }] }).expect(201)
+  await post(guest, `restaurants/${slug}/orders`).send({ type: 'takeaway', customerName: 'Test Guest', customerPhone: '9876543210', note: '', payment: 'counter', items: [{ id: kebabId, qty: 3 }] }).expect(201)
   // Drops from 4 -> 2 (still in same low-stock episode): deduped, no second alert
-  await post(guest, `restaurants/${slug}/orders`).send({ type: 'takeaway', note: '', payment: 'counter', items: [{ id: kebabId, qty: 2 }] }).expect(201)
+  await post(guest, `restaurants/${slug}/orders`).send({ type: 'takeaway', customerName: 'Test Guest', customerPhone: '9876543210', note: '', payment: 'counter', items: [{ id: kebabId, qty: 2 }] }).expect(201)
   let list = (await owner.get(`/api/restaurants/${slug}/notifications`).expect(200)).body.notifications
   assert.equal(list.filter((n) => n.type === 'lowStock').length, 1)
 
   // Owner restocks to 10 (> 5), then guest orders 6 (drops to 4 <= 5) -> alerts again!
   await patch(owner, `restaurants/${slug}/menu/${kebabId}`).send({ stock: 10 }).expect(204)
-  await post(guest, `restaurants/${slug}/orders`).send({ type: 'takeaway', note: '', payment: 'counter', items: [{ id: kebabId, qty: 6 }] }).expect(201)
+  await post(guest, `restaurants/${slug}/orders`).send({ type: 'takeaway', customerName: 'Test Guest', customerPhone: '9876543210', note: '', payment: 'counter', items: [{ id: kebabId, qty: 6 }] }).expect(201)
   list = (await owner.get(`/api/restaurants/${slug}/notifications`).expect(200)).body.notifications
   assert.equal(list.filter((n) => n.type === 'lowStock').length, 2)
 
@@ -223,7 +223,7 @@ test('Low-stock dedupe resets after restocking above threshold, 30-day pruning r
   await bOwner.post(`/api/restaurants/${bSlug}/menu`).set('Origin', origin).send({ name: 'Tea', category: 'Drinks', price: 30 }).expect(201)
   const bDish = (await bOwner.get(`/api/restaurants/${bSlug}/state`)).body.menu[0].id
   const bTok = (await bOwner.get(`/api/restaurants/${bSlug}/tables`).expect(200)).body[0].token
-  await bGuest.post(`/api/restaurants/${bSlug}/orders`).set('Origin', origin).send({ type: 'takeaway', note: '', payment: 'counter', items: [{ id: bDish, qty: 1 }] }).expect(201)
+  await bGuest.post(`/api/restaurants/${bSlug}/orders`).set('Origin', origin).send({ type: 'takeaway', customerName: 'Broken Guest', customerPhone: '9876543210', note: '', payment: 'counter', items: [{ id: bDish, qty: 1 }] }).expect(201)
   await request(brokenApp).post(`/api/restaurants/${bSlug}/table-service`).set('Origin', origin).send({ tableToken: bTok, type: 'waiter' }).expect(201)
 })
 
@@ -442,8 +442,8 @@ test('Staff role boundaries on /tables, /notifications, and alerts; guest secret
     assert.deepEqual(state.orders, [])
   }
 
-  for (const authedGuest of [otherGuest, signedCustomer]) {
-    await authedGuest.get(`/api/restaurants/${slug}/tables`).expect(403)
-    await authedGuest.get(`/api/restaurants/${slug}/notifications`).expect(403)
-  }
+  await otherGuest.get(`/api/restaurants/${slug}/tables`).expect(401)
+  await otherGuest.get(`/api/restaurants/${slug}/notifications`).expect(401)
+  await signedCustomer.get(`/api/restaurants/${slug}/tables`).expect(403)
+  await signedCustomer.get(`/api/restaurants/${slug}/notifications`).expect(403)
 })

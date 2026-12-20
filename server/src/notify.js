@@ -17,6 +17,12 @@ export const DEFAULT_ALERTS = {
   },
 }
 
+export const DEFAULT_PAYMENT_METHODS = {
+  online: true,
+  upiWhatsapp: false,
+  counter: true,
+}
+
 export const maskPhone = (phone = '') => {
   const s = String(phone || '').trim()
   if (!s) return ''
@@ -25,6 +31,96 @@ export const maskPhone = (phone = '') => {
 }
 
 export const inr = (n) => '₹' + Math.round(Number(n) || 0).toLocaleString('en-IN')
+
+export const formatAmount2 = (n) => (Math.round(Number(n || 0) * 100) / 100).toFixed(2)
+
+/**
+ * Normalizes Indian 10-digit mobile numbers (`6-9XXXXXXXXX` or leading `0`) to `+91...`
+ * and accepts `+country` international numbers in E.164 (`+[1-9]XXXXXX...`, 8–15 digits).
+ * Returns null if invalid.
+ */
+export function normalizeCustomerPhone(raw = '') {
+  const compact = String(raw || '').trim().replace(/[\s\-().]/g, '')
+  if (!compact) return null
+  if (/^0?[6-9]\d{9}$/.test(compact)) {
+    const ten = compact.startsWith('0') ? compact.slice(1) : compact
+    return `+91${ten}`
+  }
+  if (/^\+[1-9]\d{7,14}$/.test(compact)) return compact
+  return null
+}
+
+export function buildWhatsappLink(phoneE164 = '', text = '') {
+  const digits = String(phoneE164 || '').replace(/\D/g, '')
+  if (!digits) return ''
+  return `https://wa.me/${digits}?text=${encodeURIComponent(String(text || ''))}`
+}
+
+export function buildUpiLink({ upiId, shopName, orderId, total }) {
+  const shortCode = `#${String(orderId || '').slice(-4).toUpperCase()}`
+  const amount = formatAmount2(total)
+  const note = `Order ${shortCode} at ${String(shopName || 'Restaurant').trim()}`
+  return (
+    `upi://pay?pa=${encodeURIComponent(String(upiId || '').trim())}` +
+    `&pn=${encodeURIComponent(String(shopName || 'Restaurant').trim())}` +
+    `&am=${encodeURIComponent(amount)}` +
+    `&cu=INR` +
+    `&tn=${encodeURIComponent(note)}`
+  )
+}
+
+export function buildUpiProofWhatsappText({ shopName, orderId, total }) {
+  const shortCode = `#${String(orderId || '').slice(-4).toUpperCase()}`
+  return `Hi ${String(shopName || 'Restaurant').trim()}, I paid Rs. ${formatAmount2(total)} via UPI for order ${shortCode}. Please confirm my payment.`
+}
+
+export function buildReceiptText({ shopName, order }) {
+  const shortCode = `#${String(order?.id || '').slice(-4).toUpperCase()}`
+  const items = (order?.items || []).map((i) => `${i.qty} x ${i.name} (Rs. ${formatAmount2(Number(i.qty || 1) * Number(i.price || 0))})`).join('\n')
+  const tax = formatAmount2(order?.tax ?? 0)
+  const total = formatAmount2(order?.total ?? 0)
+  const payLabel =
+    order?.payment === 'online'
+      ? 'Paid online'
+      : order?.payment === 'upi_whatsapp'
+        ? 'Paid via UPI'
+        : order?.payment === 'table'
+          ? 'Pay at table'
+          : 'Pay at counter'
+  const ts = new Date(order?.confirmedAt || order?.paidAt || order?.createdAt || Date.now()).toLocaleString('en-IN', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  })
+  return [
+    `Receipt - ${String(shopName || order?.restaurantName || 'Restaurant').trim()}`,
+    `Order ${shortCode}`,
+    ...(items ? ['', items, ''] : []),
+    `Tax: Rs. ${tax}`,
+    `Total: Rs. ${total}`,
+    `Payment: ${payLabel}${order?.paymentRef ? ` (Ref: ${order.paymentRef})` : ''}`,
+    `Time: ${ts}`,
+  ].join('\n')
+}
+
+export function createWhatsappProvider(cfg = {}, adapters = {}) {
+  if (adapters.whatsappProvider) return adapters.whatsappProvider
+  const mode = cfg.WHATSAPP_PROVIDER || 'click_to_chat'
+  return {
+    mode,
+    buildProofLink({ whatsappPhone, shopName, orderId, total }) {
+      if (mode === 'off') return ''
+      return buildWhatsappLink(whatsappPhone, buildUpiProofWhatsappText({ shopName, orderId, total }))
+    },
+    buildReceiptLink({ shopName, order }) {
+      if (mode === 'off' || !order?.customerPhone) return ''
+      return buildWhatsappLink(order.customerPhone, buildReceiptText({ shopName, order }))
+    },
+    async send({ to, text }) {
+      // Placeholder for future WhatsApp Business API delivery without changing route handlers.
+      return { ok: true, mode, link: buildWhatsappLink(to, text) }
+    },
+  }
+}
 
 export function createMockProvider(db) {
   return {
@@ -124,8 +220,11 @@ export function createNotifier(db, cfg, adapters = {}) {
     }
   }
 
+  const whatsapp = createWhatsappProvider(cfg, adapters)
+
   return {
     providerName: provider?.name || 'off',
+    whatsapp,
     notify,
     prune,
   }

@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { fail } from './config.js'
-import { DEFAULT_ALERTS } from './notify.js'
+import { DEFAULT_ALERTS, DEFAULT_PAYMENT_METHODS } from './notify.js'
 
 // Words that would clash with app routes or look official.
 export const RESERVED = new Set([
@@ -44,9 +44,9 @@ export const isManager = (user, shop) =>
   Boolean(user && shop && (user.role === 'admin' || (user.role === 'owner' && shop.ownerId === user._id)))
 
 const STAFF_PERMISSIONS = {
-  Manager: ['orders.read', 'orders.advance', 'orders.reject', 'service.read', 'service.resolve', 'menu.write', 'tables.write', 'restaurant.write', 'analytics.read'],
+  Manager: ['orders.read', 'orders.advance', 'orders.reject', 'orders.confirm', 'service.read', 'service.resolve', 'menu.write', 'tables.write', 'restaurant.write', 'analytics.read'],
   Kitchen: ['orders.read', 'orders.advance'],
-  Floor: ['service.read', 'service.resolve'],
+  Floor: ['orders.confirm', 'service.read', 'service.resolve'],
 }
 
 export const isRestaurantStaff = (user, shop) =>
@@ -73,8 +73,11 @@ export function requireShopPermission(permission) {
 }
 
 /** What the browser may know about a shop. Owner-only fields appear only for managers. */
-export function shapeShop(shop, manage = false, now = Date.now()) {
+export function shapeShop(shop, manage = false, now = Date.now(), canWriteSettings = manage) {
   const status = planStatus(shop, now)
+  const storedMethods = { ...DEFAULT_PAYMENT_METHODS, ...(shop.paymentMethods || {}) }
+  const canOnline = Boolean(shop.payments?.keyId) && Boolean(storedMethods.online)
+  const canUpiWhatsapp = Boolean(shop.upiId && shop.whatsappPhone) && Boolean(storedMethods.upiWhatsapp)
   const out = {
     slug: shop.slug,
     name: shop.name,
@@ -89,7 +92,16 @@ export function shapeShop(shop, manage = false, now = Date.now()) {
     acceptingOrders: status === 'active',
     hasWifi: Boolean(shop.wifiName),
     // Whether guests can pay online. The keys themselves never leave the server.
-    onlinePayments: Boolean(shop.payments?.keyId),
+    onlinePayments: canOnline,
+    paymentMethods: canWriteSettings
+      ? storedMethods
+      : { online: canOnline, upiWhatsapp: canUpiWhatsapp, counter: Boolean(storedMethods.counter) },
+  }
+  if (canWriteSettings) {
+    Object.assign(out, {
+      whatsappPhone: shop.whatsappPhone || '',
+      upiId: shop.upiId || '',
+    })
   }
   if (manage)
     Object.assign(out, {

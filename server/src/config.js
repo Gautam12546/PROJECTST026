@@ -49,6 +49,7 @@ export function config(rawEnv = process.env) {
       // Encrypts each restaurant's own Razorpay secret. Generate with: openssl rand -base64 32
       SECRETS_KEY: z.string().min(16).optional(),
       NOTIFY_PROVIDER: z.enum(['mock', 'off']).default('mock'),
+      WHATSAPP_PROVIDER: z.enum(['click_to_chat', 'mock', 'off']).default('click_to_chat'),
       ALERT_RATE_LIMIT_PER_MIN: z.coerce.number().int().min(1).max(600).default(20),
     })
     .safeParse(env)
