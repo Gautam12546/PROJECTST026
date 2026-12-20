@@ -171,7 +171,11 @@ export default function Assistant() {
     <section
       role={full ? 'region' : 'dialog'}
       aria-label="Restro assistant"
-      className={'assistant print:hidden ' + (full ? 'expanded' : 'floating')}
+      className={
+        'assistant print:hidden ' +
+        (full ? 'expanded' : 'floating') +
+        (guestChat || guestDining ? ' guest' : '')
+      }
       onKeyDown={(e) => {
         if (e.key === 'Escape' && !full && !e.defaultPrevented && !e.target.closest('dialog')) close()
       }}
