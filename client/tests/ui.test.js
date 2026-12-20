@@ -6,7 +6,7 @@ import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import assert from 'node:assert/strict'
 
-test('React assistant keeps chat on route changes, streams Markdown, shows source details, and starts a fresh conversation', async (t) => {
+test('React assistant streams chat across routes, shows sources, starts fresh chats, and renders guest starters', async (t) => {
   const dom = new JSDOM('<html><body></body></html>', { url: 'http://localhost:3000' })
   const { window } = dom
   Object.assign(globalThis, {
@@ -39,9 +39,11 @@ test('React assistant keeps chat on route changes, streams Markdown, shows sourc
       import { AuthProvider } from '@contexts/AuthContext'
       import ThemeToggle from '@components/ui/ThemeToggle'
       import Assistant from '@features/ai/Assistant'
+      import Starters from './src/features/ai/Starters'
       import AssistantPage from './src/pages/AssistantPage'
       import api from '@services/api'
       api.defaults.adapter=async()=>({data:{name:'Guest',id:'test',role:'customer'},status:200})
+      export const guestStarters=<Starters page="menu" guest onAsk={()=>{}}/>
       export const markup=<MemoryRouter initialEntries={['/customer/orders']} future={{v7_startTransition:true,v7_relativeSplatPath:true}}><AuthProvider>
         <ThemeToggle/><Link to="/restaurants">Leave page</Link>
         <Routes><Route path="/ai-assistant" element={<AssistantPage/>}/><Route path="*" element={null}/></Routes>
@@ -66,7 +68,7 @@ test('React assistant keeps chat on route changes, streams Markdown, shows sourc
     ),
   })
   await writeFile(path, result.outputFiles[0].contents)
-  const { markup } = await import(pathToFileURL(path).href)
+  const { markup, guestStarters } = await import(pathToFileURL(path).href)
   const answer =
     'Here is the **menu** [1].\n\n| Dish | Price |\n| --- | --- |\n| Rice | ₹100 |\n\n```js\nconst total = 100\n```'
   let payload
@@ -116,6 +118,10 @@ test('React assistant keeps chat on route changes, streams Markdown, shows sourc
   assert.equal(screen.queryByRole('table'), null)
   click('Collapse assistant')
   assert.ok(screen.getByLabelText('Open AI assistant'))
+  cleanup()
+  render(guestStarters)
+  assert.equal(screen.getAllByRole('button').length, 7)
+  assert.ok(screen.getByRole('button', { name: 'Recommend food for two people' }))
 })
 
 test('Owner layout remains mounted when moving between sidebar routes', async (t) => {

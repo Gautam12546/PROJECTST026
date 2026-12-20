@@ -57,7 +57,7 @@ export default function Starters({ page, onAsk, demo, guest = false }) {
           : 'Ask about the menu, restaurant policies, or your orders.'}
       </p>
       {items.map((item, i) => {
-        const Icon = icons[i]
+        const Icon = icons[i % icons.length]
         return (
           <button type="button" className="starter" key={item} onClick={() => onAsk(item)}>
             <Icon size={17} />
