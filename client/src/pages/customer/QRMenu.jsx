@@ -10,6 +10,7 @@ export default function QRMenu() {
   const { tableId } = useParams()
   const slug = useRestaurant((s) => s.restaurant.slug)
   const tables = useRestaurant((s) => s.tables)
+  const unavailable = useRestaurant((s) => s.restaurant.acceptingOrders === false)
   const setTable = useRestaurant((s) => s.setTable)
   const table = tables.find((t) => t.id === Number(tableId))
 
@@ -20,6 +21,13 @@ export default function QRMenu() {
     }
   }, [slug, table, setTable])
 
+  if (unavailable) {
+    return (
+      <div className="max-w-xl mx-auto px-4 py-20">
+        <EmptyState title="Restaurant currently unavailable" text="This restaurant is not accepting orders right now. Please check back later." to="/restaurants" action="Browse restaurants" />
+      </div>
+    )
+  }
   if (!table) {
     return (
       <div className="max-w-xl mx-auto px-4 py-20">

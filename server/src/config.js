@@ -61,6 +61,8 @@ export function config(rawEnv = process.env) {
   c.APP_ORIGIN = c.APP_ORIGINS[0]
   if (c.NODE_ENV === 'production' && c.APP_ORIGINS.some((o) => !o.startsWith('https://')))
     throw Error('Set HTTPS APP_ORIGIN value(s) in production.')
+  if (c.NODE_ENV === 'production' && c.SEED_SAMPLE_MENU)
+    throw Error('SEED_SAMPLE_MENU cannot be enabled in production.')
   // Development gets a fixed key so it works out of the box; production must set its own.
   if (!c.SECRETS_KEY && c.NODE_ENV !== 'production') c.SECRETS_KEY = 'restro-development-only-secrets-key'
   if (c.ASSISTANT_MODE === 'openai' && !c.OPENAI_API_KEY) throw Error('ASSISTANT_MODE=openai needs OPENAI_API_KEY. Remove it to use the built-in assistant.')

@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { rateLimit, ipKeyGenerator } from 'express-rate-limit'
 import { z } from 'zod'
 import { restrict, fail, clean } from '../config.js'
-import { isManager, planStatus } from '../tenant.js'
+import { isManager, planStatus, subscriptionRequired } from '../tenant.js'
 import { upload, ingest } from '../knowledge/ingest.js'
 import { confirmTicket } from './tools.js'
 import { runAgent, providers, usesModel } from './agent.js'
@@ -51,22 +51,28 @@ export function aiRoutes(db, cfg, adapters) {
   const shops = db.collection('restaurants')
   const find = async (slug) => (slug ? shops.findOne({ slug: String(slug).toLowerCase() }) : null)
   // A restaurant owner manages documents for their own shop; only the platform admin manages shared ones.
-  async function target(req, slug) {
+  async function target(req, slug, res) {
     if (!slug) {
       if (req.user.role !== 'admin') fail(403, 'Choose a restaurant first.')
       return 'platform'
     }
     const shop = await find(slug)
     if (!shop || !isManager(req.user, shop)) fail(404, 'Restaurant not found.')
+    if (req.user.role !== 'admin' && planStatus(shop) !== 'active') {
+      subscriptionRequired(res)
+      return null
+    }
     return shop._id
   }
   r.post('/ingest', staffRole, limit(5), upload, async (req, res) => {
     const { slug, ...fields } = req.body || {}
-    const scope = await target(req, slug)
+    const scope = await target(req, slug, res)
+    if (!scope) return
     res.status(201).json(await ingest(db, req.file, fields, services.embed, req.user._id, scope))
   })
   r.get('/knowledge', staffRole, async (req, res) => {
-    const scope = await target(req, req.query.slug)
+    const scope = await target(req, req.query.slug, res)
+    if (!scope) return
     res.json(await db.collection('documents').find({ restaurantId: scope }).sort({ createdAt: -1 }).limit(100).toArray())
   })
   r.delete('/knowledge/:id', staffRole, async (req, res) => {
@@ -76,8 +82,10 @@ export function aiRoutes(db, cfg, adapters) {
       .parse(req.params.id)
     const record = await db.collection('documents').findOne({ _id: docId, status: 'ready' })
     if (!record) fail(404, 'Document not found.')
-    if (record.restaurantId === 'platform' ? req.user.role !== 'admin' : !isManager(req.user, await shops.findOne({ _id: record.restaurantId })))
+    const shop = record.restaurantId === 'platform' ? null : await shops.findOne({ _id: record.restaurantId })
+    if (record.restaurantId === 'platform' ? req.user.role !== 'admin' : !isManager(req.user, shop))
       fail(404, 'Document not found.')
+    if (shop && req.user.role !== 'admin' && planStatus(shop) !== 'active') return subscriptionRequired(res)
     await db.collection('chunks').deleteMany({ docId })
     await db.collection('documents').deleteOne({ _id: docId })
     res.sendStatus(204)
@@ -122,6 +130,10 @@ export function aiRoutes(db, cfg, adapters) {
     // A shop that is not public yet may only be questioned by its owner.
     if (slug && (!shop || (!isManager(req.user, shop) && ['unpaid', 'suspended'].includes(planStatus(shop)))))
       fail(404, 'Restaurant not found.')
+    if (shop && req.user?.role !== 'admin' && planStatus(shop) !== 'active') {
+      if (isManager(req.user, shop)) return subscriptionRequired(res)
+      fail(404, 'Restaurant currently unavailable.')
+    }
     if (guest && !shop.tables?.some((table) => table.id === tableId)) fail(404, 'Restaurant table not found.')
     const user = req.user || { _id: `guest:${req.guestSession.id}`, role: 'customer' }
     const history = guest

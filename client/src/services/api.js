@@ -9,6 +9,10 @@ api.interceptors.response.use(
   (response) => response,
   (error) => {
     if (error.response?.status === 401 && !error.config?.url?.startsWith('/auth/')) expired()
+    if (error.response?.data?.code === 'SUBSCRIPTION_REQUIRED') {
+      const slug = error.config?.url?.match(/^\/restaurants\/([^/]+)/)?.[1]
+      window.dispatchEvent(new CustomEvent('restro:subscription-required', { detail: { slug } }))
+    }
     error.message = error.response?.data?.message || 'Could not reach the restaurant. Please try again.'
     return Promise.reject(error)
   },

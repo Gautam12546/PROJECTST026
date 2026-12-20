@@ -6,7 +6,7 @@ import request from 'supertest'
 import { createApp } from '../src/app.js'
 import { config } from '../src/config.js'
 import { indexes } from '../src/db.js'
-import { hmac } from '../src/billing.js'
+import { hmac, migrateSubscriptionPayments, settle } from '../src/billing.js'
 import { migrateLegacy, seedSample } from '../src/seed.js'
 import { lookup } from '../src/ai/tools.js'
 import { slugify, planStatus } from '../src/tenant.js'
@@ -55,6 +55,7 @@ test('Plan settings and slug rules', () => {
   assert.equal(planStatus({ plan: { paidUntil: Date.now() + 1000 } }), 'active')
   assert.equal(planStatus({ plan: { paidUntil: Date.now() - 1000 } }), 'expired')
   assert.equal(planStatus({ plan: {} }), 'unpaid')
+  assert.equal(planStatus({ sample: true, plan: {} }, Date.now(), false), 'unpaid')
 })
 
 test('Owners sign up, create a shop, and it stays hidden until the plan is paid', async () => {
@@ -77,6 +78,19 @@ test('Owners sign up, create a shop, and it stays hidden until the plan is paid'
   const mine = await owner.get('/api/restaurants/green-leaf-cafe/state').expect(200)
   assert.equal(mine.body.restaurant.plan.status, 'unpaid')
   assert.equal(mine.body.restaurant.acceptingOrders, false)
+  assert.deepEqual(mine.body.menu, [])
+  assert.equal((await owner.get('/api/restaurants/green-leaf-cafe/subscription').expect(200)).body.status, 'unpaid')
+  for (const path of [
+    '/dashboard',
+    '/tables',
+    '/notifications',
+    '/payments/ledger',
+  ]) {
+    const denied = await owner.get(`/api/restaurants/green-leaf-cafe${path}`).expect(403)
+    assert.equal(denied.body.code, 'SUBSCRIPTION_REQUIRED')
+  }
+  const deniedWrite = await post(owner, 'restaurants/green-leaf-cafe/menu').send(dish()).expect(403)
+  assert.equal(deniedWrite.body.code, 'SUBSCRIPTION_REQUIRED')
   assert.equal((await request(app).get('/api/restaurants')).body.length, 0)
   // A customer cannot take orders from an unpaid shop even by guessing the address.
   await post(diner, 'restaurants/green-leaf-cafe/orders').send({ payment: 'counter', type: 'takeaway', items: [{ id: 'x', qty: 1 }] }).expect(404)
@@ -85,6 +99,7 @@ test('Owners sign up, create a shop, and it stays hidden until the plan is paid'
 test('Paying the plan publishes the shop; paying twice is harmless; strangers cannot pay for it', async () => {
   const owner = await who('payer', 'owner')
   const { body } = await post(owner, 'restaurants').send({ name: 'Plan Test' }).expect(201)
+  const secondShop = (await post(owner, 'restaurants').send({ name: 'Plan Test Second' }).expect(201)).body
   const stranger = await who('stranger', 'owner')
   await post(stranger, `restaurants/${body.slug}/subscription`).send({}).expect(404)
   const order = (await post(owner, `restaurants/${body.slug}/subscription`).send({}).expect(201)).body
@@ -92,6 +107,9 @@ test('Paying the plan publishes the shop; paying twice is harmless; strangers ca
   assert.equal(order.mode, 'mock')
   const first = (await post(owner, `restaurants/${body.slug}/subscription/verify`).send({ orderId: order.orderId }).expect(200)).body
   assert.equal(first.status, 'active')
+  assert.equal((await owner.get(`/api/restaurants/${secondShop.slug}/subscription`).expect(200)).body.status, 'unpaid')
+  const secondDenied = await owner.get(`/api/restaurants/${secondShop.slug}/dashboard`).expect(403)
+  assert.equal(secondDenied.body.code, 'SUBSCRIPTION_REQUIRED')
   assert.ok(Math.abs(first.paidUntil - (Date.now() + 30 * 86400000)) < 60000)
   const again = (await post(owner, `restaurants/${body.slug}/subscription/verify`).send({ orderId: order.orderId }).expect(200)).body
   assert.equal(again.paidUntil, first.paidUntil)
@@ -280,23 +298,33 @@ test('Reviews belong to the restaurant that was rated', async () => {
   assert.deepEqual([two.count, two.average, two.reviews.length], [0, null, 0])
 })
 
-test('When the plan runs out, ordering stops but the owner keeps access; the admin can suspend a shop', async () => {
+test('When the plan runs out, management and ordering stop; payment renewal and admin access remain', async () => {
   const owner = await who('lapse', 'owner'),
     guest = await who('lateguest'),
     admin = await who('boss')
   await db.collection('users').updateOne({ email: 'boss@example.org' }, { $set: { role: 'admin' } })
   const slug = await openShop(owner, 'Lapse Diner')
   await post(owner, `restaurants/${slug}/menu`).send(dish()).expect(201)
+  const shop = await db.collection('restaurants').findOne({ slug })
+  const table = await db.collection('tables').findOne({ restaurantId: shop._id })
+  await request(app).get(`/api/t/${table.token}`).expect(200)
   const id = (await request(app).get(`/api/restaurants/${slug}/state`)).body.menu[0].id
   const order = { type: 'takeaway', note: '', payment: 'counter', items: [{ id, qty: 1 }] }
-  await post(guest, `restaurants/${slug}/orders`).send(order).expect(201)
+  const existingOrder = (await post(guest, `restaurants/${slug}/orders`).send(order).expect(201)).body
   await db.collection('restaurants').updateOne({ slug }, { $set: { 'plan.paidUntil': Date.now() - 1000 } })
+  const qrUnavailable = await request(app).get(`/api/t/${table.token}`).expect(404)
+  assert.equal(qrUnavailable.body.message, 'Restaurant currently unavailable.')
   await post(guest, `restaurants/${slug}/orders`).send(order).expect(403)
   const view = (await request(app).get(`/api/restaurants/${slug}/state`).expect(200)).body
   assert.equal(view.restaurant.acceptingOrders, false)
+  assert.deepEqual(view.menu, [])
   assert.equal(view.restaurant.plan, undefined) // plan details are for the owner only
   assert.ok(!(await request(app).get('/api/restaurants')).body.some((s) => s.slug === slug))
   assert.equal((await owner.get(`/api/restaurants/${slug}/state`)).body.restaurant.plan.status, 'expired')
+  const blocked = await owner.get(`/api/restaurants/${slug}/dashboard`).expect(403)
+  assert.equal(blocked.body.code, 'SUBSCRIPTION_REQUIRED')
+  await owner.post(`/api/restaurants/${slug}/menu`).set('Origin', origin).send(dish()).expect(403)
+  await guest.get(`/api/restaurants/${slug}/orders/${existingOrder.id}`).expect(200)
   await pay(owner, slug)
   await post(guest, `restaurants/${slug}/orders`).send(order).expect(201)
   // Suspension
@@ -313,7 +341,11 @@ test('Razorpay: signed checkout, rejected forgeries and the webhook', async () =
   const rcfg = config(keys)
   assert.equal(rcfg.PAYMENT_MODE, 'razorpay')
   const created = []
-  const razorpay = { createOrder: async (o) => (created.push(o), { id: 'order_' + created.length }) }
+  let paymentProof = { order_id: 'order_1', amount: 9900, currency: 'INR', status: 'captured' }
+  const razorpay = {
+    createOrder: async (o) => (created.push(o), { id: 'order_' + created.length }),
+    fetchPayment: async (id) => ({ id, ...paymentProof }),
+  }
   const rapp = createApp(db, rcfg, { razorpay })
   const owner = await who('rzp', 'owner', rapp)
   const slug = (await post(owner, 'restaurants').send({ name: 'Razor Cafe' }).expect(201)).body.slug
@@ -325,18 +357,33 @@ test('Razorpay: signed checkout, rejected forgeries and the webhook', async () =
   await verify({ paymentId: 'pay_1', signature: 'f'.repeat(64) }).expect(400)
   assert.equal((await owner.get(`/api/restaurants/${slug}/state`)).body.restaurant.plan.status, 'unpaid')
   const good = hmac('test-secret', 'order_1|pay_1')
+  paymentProof = { ...paymentProof, status: 'authorized' }
+  await verify({ paymentId: 'pay_1', signature: good }).expect(400)
+  paymentProof = { ...paymentProof, status: 'captured', amount: 1 }
+  await verify({ paymentId: 'pay_1', signature: good }).expect(400)
+  paymentProof = { ...paymentProof, amount: 9900 }
   assert.equal((await verify({ paymentId: 'pay_1', signature: good }).expect(200)).body.status, 'active')
   // Webhook for a second payment, e.g. the buyer closed the tab after paying.
   const sub2 = (await post(owner, `restaurants/${slug}/subscription`).send({}).expect(201)).body
-  const payload = { event: 'payment.captured', payload: { payment: { entity: { id: 'pay_2', order_id: sub2.orderId } } } }
+  const payload = { event: 'payment.captured', payload: { payment: { entity: { id: 'pay_2', order_id: sub2.orderId, amount: 9900, currency: 'INR', status: 'captured' } } } }
   const raw = JSON.stringify(payload)
-  const hook = (sig) => request(rapp).post('/api/billing/webhook').set('Content-Type', 'application/json').set('X-Razorpay-Signature', sig).send(raw)
-  await hook('bad').expect(400)
+  const hook = (body, sig) => request(rapp).post('/api/billing/webhook').set('Content-Type', 'application/json').set('X-Razorpay-Signature', sig).send(JSON.stringify(body))
+  await hook(payload, 'bad').expect(400)
   const before = (await db.collection('restaurants').findOne({ slug })).plan.paidUntil
-  await hook(hmac('hook-secret', raw)).expect(200)
-  await hook(hmac('hook-secret', raw)).expect(200) // a retry must not extend twice
+  await hook(payload, hmac('hook-secret', raw)).expect(200)
+  await hook(payload, hmac('hook-secret', raw)).expect(200) // a retry must not extend twice
   const after = (await db.collection('restaurants').findOne({ slug })).plan.paidUntil
   assert.equal(after - before, 30 * 86400000)
+  const duplicateOlderPayment = {
+    event: 'payment.captured',
+    payload: { payment: { entity: { id: 'pay_1', order_id: 'order_1', amount: 9900, currency: 'INR', status: 'captured' } } },
+  }
+  const duplicateRaw = JSON.stringify(duplicateOlderPayment)
+  await hook(duplicateOlderPayment, hmac('hook-secret', duplicateRaw)).expect(200)
+  assert.equal((await db.collection('restaurants').findOne({ slug })).plan.paidUntil, after)
+  const cancelled = (await post(owner, `restaurants/${slug}/subscription`).send({}).expect(201)).body
+  await post(owner, `restaurants/${slug}/subscription/failed`).send({ orderId: cancelled.orderId, status: 'cancelled' }).expect(204)
+  await post(owner, `restaurants/${slug}/subscription/verify`).send({ orderId: cancelled.orderId }).expect(409)
   // Test mode is refused where real payments are configured.
   await post(owner, `restaurants/${slug}/subscription/verify`).send({ orderId: 'mock_1' }).expect(404)
   // Production without keys: subscribing is refused with a clear message.
@@ -371,6 +418,35 @@ test('A database from the single-restaurant version is upgraded in place', async
   await seedSample(fresh, () => {})
   assert.equal(await fresh.collection('restaurants').countDocuments({}), 1)
   assert.equal(await fresh.collection('menu').countDocuments({}), 14)
+})
+
+test('Previously settled subscriptions migrate safely and cannot be extended by a replayed payment', async () => {
+  const legacy = fakeDb()
+  await indexes(legacy)
+  const ownerId = 'legacy-owner'
+  const restaurantId = 'legacy-restaurant'
+  const paidUntil = Date.now() + 86400000
+  await legacy.collection('restaurants').insertOne({
+    _id: restaurantId,
+    ownerId,
+    slug: 'legacy-bistro',
+    plan: { paidUntil, lastPaymentId: 'legacy-order' },
+  })
+  await legacy.collection('payments').insertOne({
+    _id: 'legacy-order',
+    restaurantId,
+    ownerId,
+    mode: 'mock',
+    status: 'paid',
+    gatewayPaymentId: 'legacy-order',
+    amount: 9900,
+  })
+
+  await migrateSubscriptionPayments(legacy)
+  await migrateSubscriptionPayments(legacy)
+  assert.deepEqual((await legacy.collection('restaurants').findOne({ _id: restaurantId })).plan.appliedOrderIds, ['legacy-order'])
+  assert.equal(await settle(legacy, cfg, 'legacy-order', 'legacy-order'), paidUntil)
+  assert.equal((await legacy.collection('restaurants').findOne({ _id: restaurantId })).plan.paidUntil, paidUntil)
 })
 
 test('Online order payments settle into the restaurant that took the order, using that restaurant’s own keys', async () => {

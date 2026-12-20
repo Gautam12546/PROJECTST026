@@ -4,12 +4,14 @@ import { bootstrap } from './seed.js'
 import { createApp } from './app.js'
 import { runDailySummaries } from './notify.js'
 import { expirePendingOrders } from './stock.js'
+import { migrateSubscriptionPayments } from './billing.js'
 
 try {
   const cfg = config()
   const { db, client } = await connect(cfg.MONGODB_URI)
   await indexes(db)
   if (cfg.AUTO_SEED) await bootstrap(db, cfg, { sampleMenu: cfg.SEED_SAMPLE_MENU && !(await db.collection('restaurants').countDocuments()) })
+  await migrateSubscriptionPayments(db)
   const app = createApp(db, cfg)
   const server = app.listen(cfg.PORT, () => {
     console.log(`Restro API listening on http://localhost:${cfg.PORT}  (accepting browsers from ${cfg.APP_ORIGINS.join(', ')})`)

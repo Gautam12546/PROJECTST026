@@ -253,13 +253,20 @@ export default function Storefront() {
   const { restaurant: r, menu, tables, categories } = useRestaurant()
   const reviews = useReviews()
   useSEO({ title: `${r.name} | ${r.cuisine}`, description: r.about })
+  if (r.acceptingOrders === false)
+    return (
+      <main className="mx-auto max-w-xl px-4 py-20">
+        <section className="panel p-8 text-center sm:p-12">
+          {r.logo && <img src={r.logo} alt="" className="mx-auto mb-5 h-16 w-16 rounded-full object-cover" />}
+          <p className="eyebrow justify-center">Restro</p>
+          <h1 className="mt-4 font-display text-heading-xl">Restaurant currently unavailable</h1>
+          <p className="mt-3 text-restro-text-secondary">{r.name} is not accepting orders right now. Please check back later.</p>
+          <Link to="/restaurants" className="btn-secondary mt-7">Browse restaurants</Link>
+        </section>
+      </main>
+    )
   return (
     <>
-      {r.acceptingOrders === false && (
-        <p role="status" className="text-center text-sm py-2.5 bg-restro-gold/15 text-restro-gold">
-          {r.name} is not taking orders through Restro right now.
-        </p>
-      )}
       <Hero r={r} reviews={reviews} />
       <div className="max-w-7xl mx-auto px-4 md:px-8 pb-24">
         <MenuBrowser limit={10} />

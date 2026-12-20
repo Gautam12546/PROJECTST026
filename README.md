@@ -1,6 +1,6 @@
 # Restro: a restaurant platform with table QR ordering
 
-Any restaurant owner can open a shop on the platform for **₹99 per 30 days**. Each restaurant gets its own page, menu, tables, QR codes, kitchen board, reviews and AI assistant. Guests order from a restaurant by scanning that restaurant's table QR code (or from its page, for takeaway).
+Any restaurant owner can open a shop on the platform for the configured plan price and period (defaults: **₹99 per 30 days**). Each restaurant gets its own page, menu, tables, QR codes, kitchen board, reviews and AI assistant. Guests order from a restaurant by scanning that restaurant's table QR code (or from its page, for takeaway).
 
 Client and server are two independent apps that only talk over HTTP:
 
@@ -15,14 +15,15 @@ restro-ai/
 
 | Who | What they do |
 | --- | --- |
-| Restaurant owner | Signs up at `/register?as=owner`, creates a restaurant, pays the plan on **Plan and billing**, adds dishes, prints table QR codes. Can run up to 5 restaurants from one account (each has its own plan). |
+| Restaurant owner | Signs up at `/register?as=owner`, creates a restaurant, is sent to its subscription screen, pays, then manages the activated restaurant. Can run up to 5 restaurants from one account (each has its own plan). |
 | Guest | Scans a table QR (`/r/<restaurant>/table/<n>`) or opens `/r/<restaurant>`, orders dine-in or takeaway, follows the order, rates it afterwards. |
 | Platform admin | Sees every restaurant and account, can suspend or restore a restaurant, uploads documents shared by all assistants. |
 
 Plan rules (all enforced by the server):
-- A new restaurant is **hidden** until the plan is paid. Nobody else can see it or order from it.
+- A new restaurant is **hidden** until payment is confirmed by the backend. Unpaid owners can only select a restaurant, view billing, retry payment, or sign out; management APIs independently enforce the active subscription.
 - One payment keeps it live for `PLAN_PERIOD_DAYS` (30). Renewing adds time to what is left.
-- When the plan ends, the page stays visible but ordering stops. Menu, orders and reviews are kept, and the owner can still use the kitchen board and renew.
+- When the plan ends, public pages show an unavailable message and new ordering stops. Restaurant data is kept; owners and staff lose management access until renewal is verified.
+- Each restaurant has an independent plan. A payment for one restaurant never activates another.
 - The platform charges owners only. Guests pay the restaurant at the table or counter, and the platform takes no commission.
 
 ## Owner workspace and staff access
@@ -73,7 +74,7 @@ Owners and guests register themselves. (`OWNER_EMAIL`/`OWNER_PASSWORD` can still
 2. In the Razorpay dashboard add a webhook to `https://YOUR-API/api/billing/webhook` for `payment.captured`, set a secret, and put it in `RAZORPAY_WEBHOOK_SECRET`. This activates the plan even if the owner closes the tab right after paying.
 3. Restart the API. Owners now pay through Razorpay Checkout (UPI, cards, netbanking).
 
-How it is protected: the server creates the Razorpay order and fixes the amount (`PLAN_PRICE_INR`); the browser cannot change the price. A payment activates a restaurant only after the checkout signature (or the signed webhook) is verified, and each payment can be applied only once.
+How it is protected: the server creates the Razorpay order and fixes the amount (`PLAN_PRICE_INR`); the browser cannot change the price. Checkout verification validates the signature and confirms the captured payment, amount, INR currency and associated order with Razorpay. The signed `payment.captured` webhook performs the same association checks and can recover activation if the owner closes Checkout. Payment references are recorded and duplicate events cannot extend a plan twice.
 
 Without keys: development uses a clearly labelled test mode. In production, with no keys, owners see "Payments are not set up" and no plan can be activated. Test mode cannot be switched on in production.
 
@@ -139,12 +140,13 @@ It is rule-based, not a language model: it handles clear questions well and says
 
 ### Deploying separately
 
-1. **API** (Render, Railway, Fly, a VPS): build `server/Dockerfile` or run `npm start`. Set `NODE_ENV=production`, `APP_ORIGIN=https://your-site.example`, `MONGODB_URI`, the Razorpay keys, and `TRUST_PROXY_HOPS=1`. If the API is on a different site than the web app (for example `*.vercel.app` and `*.onrender.com`), also set `COOKIE_SAMESITE=none`.
-2. **Web app** (Vercel, Netlify, Cloudflare Pages, or `client/Dockerfile` with nginx): set `VITE_API_URL=https://your-api.example/api` and `VITE_PUBLIC_URL=https://your-site.example`, run `npm run build`, serve `client/dist` with a fallback to `index.html`.
+1. **API on Render**: run the server start command (`npm start`). Set `NODE_ENV=production`, the Vercel origin in `APP_ORIGIN`, `MONGODB_URI`, `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, `SECRETS_KEY`, and `TRUST_PROXY_HOPS=1`. Set `PLAN_PRICE_INR` and `PLAN_PERIOD_DAYS` if changing the defaults. Keep `SEED_SAMPLE_MENU` unset or `false`. If the API and web app are on different sites, set `COOKIE_SAMESITE=none`.
+2. **Web app on Vercel**: set `VITE_API_URL=https://your-api.onrender.com/api` and `VITE_PUBLIC_URL=https://your-site.vercel.app`, then build with `npm run build`. Do not set `VITE_DEMO_MODE` in production; production builds disable browser-only demo mode.
+3. In Razorpay, configure the webhook URL `https://your-api.onrender.com/api/billing/webhook` for `payment.captured` and use the same secret as `RAZORPAY_WEBHOOK_SECRET`.
 
 ### Upgrading an existing single-restaurant database
 
-On start the API converts the old single restaurant into the first shop (same address, `spice-route` for the sample), attaches its menu, orders, staff and uploaded documents to it, and grants it one free plan period. If you use MongoDB Atlas vector search, recreate the `restro_chunks` index from `server/src/atlas-index.json` (it gained a `restaurantId` filter).
+On start the API converts the old single restaurant into the first shop (same address, `spice-route` for the sample), attaches its menu, orders, staff and uploaded documents to it, and grants it one free plan period. Existing restaurant plan records and successful payment history are preserved; settled payment references are migrated for replay protection. If you use MongoDB Atlas vector search, recreate the `restro_chunks` index from `server/src/atlas-index.json` (it gained a `restaurantId` filter).
 
 ## API summary
 

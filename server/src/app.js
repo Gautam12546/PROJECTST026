@@ -8,7 +8,7 @@ import { auth } from './auth.js'
 import { fail } from './config.js'
 import { createNotifier } from './notify.js'
 import { createHub } from './realtime.js'
-import { hasShopPermission, isManager, planStatus } from './tenant.js'
+import { hasShopPermission, planStatus } from './tenant.js'
 import { restaurant } from './restaurant.js'
 import { billing } from './billing.js'
 import { paymentsRouter } from './payments.js'
@@ -85,7 +85,7 @@ export function createApp(db, cfg, adapters = {}) {
     let shop = null
     if (slug) {
       shop = await db.collection('restaurants').findOne({ slug })
-      if (!shop || (!isManager(req.user, shop) && ['unpaid', 'suspended'].includes(planStatus(shop))))
+      if (!shop || (req.user?.role !== 'admin' && planStatus(shop) !== 'active'))
         fail(404, 'Restaurant not found.')
       if (
         !hasShopPermission(req.user, shop, 'orders.read') &&

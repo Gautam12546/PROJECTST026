@@ -15,7 +15,9 @@ import {
   isManager,
   manage,
   planStatus,
+  requireActiveSubscription,
   requireShopPermission,
+  subscriptionRequired,
   shapeShop,
   shopLoader,
   slugSchema,
@@ -167,6 +169,7 @@ export function restaurant(db, cfg, adapters = {}) {
   const noOrderSecrets = { projection: { _id: 0, guestSessionId: 0, trackingTokenHash: 0 } }
   const load = shopLoader(db)
   const owns = restrict('owner', 'admin')
+  const activeManage = [manage, requireActiveSubscription]
   const shopKey = (req) => `${ipKeyGenerator(req.ip)}:${String(req.params.slug || '').toLowerCase()}`
   const publicLimit = (limit, byShop = true) =>
     rateLimit({
@@ -237,7 +240,13 @@ export function restaurant(db, cfg, adapters = {}) {
         req.user.role === 'staff' ? { _id: req.user.restaurantId } :
           { ownerId: req.user._id }
     const rows = await shops.find(filter).sort({ createdAt: 1 }).limit(100).toArray()
-    res.json(rows.map((s) => shapeShop(s, isManager(req.user, s))))
+    res.json(
+      rows.map((s) => {
+        const ownerView = isManager(req.user, s)
+        const mayManage = ownerView && (req.user.role === 'admin' || planStatus(s) === 'active')
+        return shapeShop(s, mayManage, Date.now(), true)
+      }),
+    )
   })
 
   // Everything about the signed-in person that does not belong to one restaurant.
@@ -276,7 +285,11 @@ export function restaurant(db, cfg, adapters = {}) {
     ])
     res.json({
       viewer: u._id,
-      shops: mine.map((s) => shapeShop(s, isManager(u, s))),
+      shops: mine.map((s) => {
+        const ownerView = isManager(u, s)
+        const mayManage = ownerView && (admin || planStatus(s) === 'active')
+        return shapeShop(s, mayManage, Date.now(), true)
+      }),
       orders: myOrders,
       accounts,
       tickets,
@@ -297,7 +310,7 @@ export function restaurant(db, cfg, adapters = {}) {
     const table = await tablesCol.findOne({ token })
     if (!table) fail(404, 'Table QR code not found.')
     const shop = await shops.findOne({ _id: table.restaurantId })
-    if (!shop || ['unpaid', 'suspended'].includes(planStatus(shop))) fail(404, 'Restaurant not found.')
+    if (!shop || planStatus(shop) !== 'active') fail(404, 'Restaurant currently unavailable.')
     res.json({ slug: shop.slug, tableNumber: table.number, seats: table.seats })
   })
 
@@ -309,6 +322,19 @@ export function restaurant(db, cfg, adapters = {}) {
   one.get('/state', publicLimit(180), async (req, res) => {
     const { shop, user } = req
     const manager = isManager(user, shop)
+    const status = planStatus(shop)
+    if (status !== 'active' && user?.role !== 'admin') {
+      if (!manager && status !== 'expired') fail(404, 'Restaurant not found.')
+      return res.json({
+        restaurant: shapeShop(shop, false, Date.now(), manager),
+        menu: [],
+        orders: [],
+        staff: [],
+        serviceRequests: [],
+        tables: [],
+        categories: [],
+      })
+    }
     const canReadOrders = hasShopPermission(user, shop, 'orders.read')
     const canReadServices = hasShopPermission(user, shop, 'service.read')
     if (manager) {
@@ -341,6 +367,7 @@ export function restaurant(db, cfg, adapters = {}) {
 
   // Public: real guest reviews only. Nothing is invented when there are none.
   one.get('/reviews', publicLimit(120), async (req, res) => {
+    if (planStatus(req.shop) !== 'active') fail(404, 'Restaurant currently unavailable.')
     const restaurantId = req.shop._id
     const [list, stats] = await Promise.all([
       orders
@@ -367,7 +394,7 @@ export function restaurant(db, cfg, adapters = {}) {
 
   // Public: WiFi credentials only for guests proving presence via the table's QR token.
   one.get('/wifi', publicLimit(30), async (req, res) => {
-    if (planStatus(req.shop) !== 'active') fail(403, 'This restaurant is not taking orders right now.')
+    if (planStatus(req.shop) !== 'active') fail(403, 'Restaurant currently unavailable.')
     const { tableToken } = z.object({ tableToken: tokenSchema }).strict().parse(req.query)
     await ensureShopTables(db, req.shop)
     const table = await tablesCol.findOne({ restaurantId: req.shop._id, token: tableToken })
@@ -378,7 +405,7 @@ export function restaurant(db, cfg, adapters = {}) {
   // Public: one-tap table service request ("Call waiter" or "Request bill") requiring the table QR token.
   one.post('/table-service', publicLimit(30), async (req, res) => {
     const { shop } = req
-    if (planStatus(shop) !== 'active') fail(403, 'This restaurant is not taking orders right now.')
+    if (planStatus(shop) !== 'active') fail(403, 'Restaurant currently unavailable.')
     const input = z.object({ tableToken: tokenSchema, type: z.enum(['waiter', 'bill']) }).strict().parse(req.body)
     await ensureShopTables(db, shop)
     const table = await tablesCol.findOne({ restaurantId: shop._id, token: input.tableToken })
@@ -579,6 +606,7 @@ export function restaurant(db, cfg, adapters = {}) {
       // A guest can cancel before the kitchen starts, but not an order they already paid for online
       // (that needs a refund from the restaurant).
       if (hasShopPermission(req.user, req.shop, 'orders.reject')) {
+        if (req.user.role !== 'admin' && planStatus(req.shop) !== 'active') return subscriptionRequired(res)
         Object.assign(match, { status: 'placed', paymentStatus: { $ne: 'paid' } })
       } else if (req.user?.role === 'staff') {
         fail(403, 'Only restaurant managers can reject orders.')
@@ -591,6 +619,7 @@ export function restaurant(db, cfg, adapters = {}) {
       }
     } else {
       if (!hasShopPermission(req.user, req.shop, 'orders.advance')) fail(403, 'Kitchen access required.')
+      if (req.user.role !== 'admin' && planStatus(req.shop) !== 'active') return subscriptionRequired(res)
       match.status = { preparing: 'placed', ready: 'preparing', served: 'ready' }[change.status]
     }
     const result = await orders.findOneAndUpdate(match, { $set: change }, { returnDocument: 'after' })
@@ -626,7 +655,7 @@ export function restaurant(db, cfg, adapters = {}) {
     res.sendStatus(204)
   })
 
-  one.get('/notifications', manage, async (req, res) => {
+  one.get('/notifications', ...activeManage, async (req, res) => {
     await adapters.notifier?.prune()
     const list = await db
       .collection('notifications')
@@ -640,7 +669,7 @@ export function restaurant(db, cfg, adapters = {}) {
     })
   })
 
-  one.post('/notifications/test', manage, testAlertLimit, async (req, res) => {
+  one.post('/notifications/test', ...activeManage, testAlertLimit, async (req, res) => {
     if (!req.shop.alerts?.phone) fail(400, 'Save an alert phone number in Restaurant settings first.')
     if (!adapters.notifier || adapters.notifier.providerName === 'off')
       fail(503, 'Alerts are turned off on this server.')
@@ -769,7 +798,7 @@ export function restaurant(db, cfg, adapters = {}) {
     await menu.updateOne({ id: dishId, restaurantId: req.shop._id }, update)
     res.sendStatus(204)
   })
-  one.post('/staff', manage, async (req, res) => {
+  one.post('/staff', ...activeManage, async (req, res) => {
     const member = staffMember.parse(req.body)
     const existing = await staff.findOne({ restaurantId: req.shop._id, email: member.email })
     if (existing?.status === 'active') fail(409, 'This staff member already has active access.')
@@ -806,13 +835,13 @@ export function restaurant(db, cfg, adapters = {}) {
     })
   })
   for (const [path, collection] of [['menu', menu]]) {
-    one.delete('/' + path + '/:id', manage, async (req, res) => {
+    one.delete('/' + path + '/:id', ...activeManage, async (req, res) => {
       const hit = await collection.deleteOne({ id: id.parse(req.params.id), restaurantId: req.shop._id })
       if (!hit.deletedCount) fail(404, 'Record not found.')
       res.sendStatus(204)
     })
   }
-  one.delete('/staff/:id', manage, async (req, res) => {
+  one.delete('/staff/:id', ...activeManage, async (req, res) => {
     const member = await staff.findOneAndUpdate(
       { id: id.parse(req.params.id), restaurantId: req.shop._id, status: { $ne: 'revoked' } },
       { $set: { status: 'revoked', revokedAt: Date.now() }, $unset: { inviteTokenHash: '', inviteExpiresAt: '' } },

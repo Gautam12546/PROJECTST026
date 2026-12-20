@@ -25,6 +25,7 @@ export async function indexes(db) {
     db.collection('restaurants').createIndex({ slug: 1 }, { unique: true, sparse: true }),
     db.collection('restaurants').createIndex({ ownerId: 1 }),
     db.collection('payments').createIndex({ restaurantId: 1, createdAt: -1 }),
+    db.collection('payments').createIndex({ gatewayPaymentId: 1 }, { unique: true, sparse: true }),
     db.collection('restaurant_wallet_ledger').createIndex({ restaurantId: 1, paidAt: -1 }),
     db.collection('orders').createIndex({ id: 1 }, { unique: true }),
     db.collection('orders').createIndex({ restaurantId: 1, createdAt: -1 }),

@@ -93,12 +93,20 @@ function App() {
   const { user, guestSession, loading, offline } = useAuth()
   const identity = user?.id || user?.email || (guestSession ? `guest:${guestSession.id}` : 'visitor')
   const { ready, error, identity: active, slug, shops, sseConnected } = useLive()
+  const selectedShop = shops.find((shop) => shop.slug === slug)
+  const subscriptionActive = selectedShop?.plan?.status === 'active'
+  const assistantAllowed =
+    !user ||
+    user.role === 'customer' ||
+    user.role === 'admin' ||
+    (['owner', 'staff'].includes(user.role) && subscriptionActive)
   const managesSlug = Boolean(
     user &&
       slug &&
       (user.role === 'admin' ||
-        (user.role === 'owner' && shops.some((s) => s.slug === slug)) ||
-        (user.role === 'staff' && user.staffActive !== false && shops.some((s) => s.slug === slug))),
+        (subscriptionActive &&
+          shops.some((s) => s.slug === slug) &&
+          (user.role === 'owner' || (user.role === 'staff' && user.staffActive !== false)))),
   )
   useEffect(() => {
     if (DEMO_MODE || loading || offline) return
@@ -154,6 +162,11 @@ function App() {
       document.removeEventListener('visibilitychange', onVisible)
     }
   }, [identity, loading, offline, sseConnected])
+  useEffect(() => {
+    const refreshSubscription = () => useLive.getState().refresh()
+    window.addEventListener('restro:subscription-required', refreshSubscription)
+    return () => window.removeEventListener('restro:subscription-required', refreshSubscription)
+  }, [])
   if (offline || (!DEMO_MODE && error && !ready))
     return (
       <main role="alert" className="max-w-md mx-auto my-20 panel p-8">
@@ -165,6 +178,12 @@ function App() {
       </main>
     )
   if (loading || (!DEMO_MODE && (!ready || active !== identity))) return <Skeleton />
+  if (user?.role === 'owner' && pathname === '/ai-assistant') {
+    if (!shops.length) return <Navigate to="/owner/new" replace />
+    if (!subscriptionActive) return <Navigate to="/owner/billing" replace />
+  }
+  if (user?.role === 'staff' && pathname === '/ai-assistant' && !subscriptionActive)
+    return <Navigate to="/owner/orders" replace />
   const guestDining = !user && guestSession && getGuestDiningContext()
   if (guestDining && !isGuestDiningPathAllowed(pathname))
     return <Navigate to={`/r/${guestDining.slug}/table/${guestDining.tableId}`} replace />
@@ -245,9 +264,11 @@ function App() {
           </Routes>
         </Suspense>
       </ErrorBoundary>
-      <ErrorBoundary key={'chat-' + identity}>
-        <Assistant />
-      </ErrorBoundary>
+      {assistantAllowed && (
+        <ErrorBoundary key={'chat-' + identity}>
+          <Assistant />
+        </ErrorBoundary>
+      )}
     </>
   )
 }

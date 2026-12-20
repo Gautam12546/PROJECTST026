@@ -5,7 +5,7 @@ import { gatewayFor, checkoutSignatureOk, hmac, safeEqual } from './billing.js'
 import { seal, unseal } from './secrets.js'
 import { inr } from './notify.js'
 import { expirePendingOrders } from './stock.js'
-import { manage, shopLoader } from './tenant.js'
+import { manage, requireActiveSubscription, shopLoader } from './tenant.js'
 import { guestOrderAuthorized, orderActorFilter } from './guest.js'
 
 /**
@@ -141,7 +141,7 @@ export function paymentsRouter(db, cfg, adapters = {}) {
   const shop = Router({ mergeParams: true })
   shop.use(load)
 
-  shop.put('/payments', manage, async (req, res) => {
+  shop.put('/payments', manage, requireActiveSubscription, async (req, res) => {
     const b = keysSchema.parse(req.body)
     let accepted
     try {
@@ -160,12 +160,12 @@ export function paymentsRouter(db, cfg, adapters = {}) {
     await shops.updateOne({ _id: req.shop._id }, { $set: { payments } })
     res.sendStatus(204)
   })
-  shop.delete('/payments', manage, async (req, res) => {
+  shop.delete('/payments', manage, requireActiveSubscription, async (req, res) => {
     await shops.updateOne({ _id: req.shop._id }, { $unset: { payments: '' } })
     res.sendStatus(204)
   })
 
-  shop.get('/payments/ledger', manage, async (req, res) => {
+  shop.get('/payments/ledger', manage, requireActiveSubscription, async (req, res) => {
     const entries = await db
       .collection('restaurant_wallet_ledger')
       .find(

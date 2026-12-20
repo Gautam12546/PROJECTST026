@@ -7,7 +7,7 @@ import { useRestaurant } from '@features/store'
 import { usePlan } from '@features/shops'
 import { inr } from '@utils/format'
 
-// Step 1 of opening a restaurant. Step 2 (paying the plan) is on the billing page.
+// Creating the restaurant immediately leads to its subscription activation screen.
 export default function NewShop() {
   const { user } = useAuth()
   const navigate = useNavigate()
@@ -25,7 +25,7 @@ export default function NewShop() {
       const body = { ...form, tables: Math.max(1, Math.min(60, Number(form.tables) || 8)) }
       const made = await createShop(body, user.email)
       if (!made) return
-      await select(made.slug)
+      select(made.slug)
       navigate('/owner/billing', { replace: true })
     } finally {
       setBusy(false)
@@ -34,7 +34,11 @@ export default function NewShop() {
 
   return (
     <>
-      <PageHeader title="Open your restaurant" text={`Tell us about it now. You can change everything later. Your restaurant goes live once the ${inr(plan.priceInr)} plan is paid.`} />
+      <PageHeader
+        title="Open your restaurant"
+        text={`Tell us about it now. You can change everything later. Access starts after subscription payment is verified${plan.priceInr == null ? '.' : ` (${inr(plan.priceInr)} for ${plan.periodDays} days).`}`}
+      />
+      {plan.error && <p role="alert" className="mb-5 text-sm text-restro-error">{plan.error}</p>}
       <form className="panel p-6 space-y-5 max-w-2xl" onSubmit={submit}>
         <Field label="Restaurant name" id="name"><input id="name" className="input" required minLength={2} maxLength={80} value={form.name} onChange={set('name')} autoFocus /></Field>
         <Field label="Cuisine or style" id="cuisine"><input id="cuisine" className="input" maxLength={120} placeholder="South Indian tiffin, wood-fired pizza…" value={form.cuisine} onChange={set('cuisine')} /></Field>

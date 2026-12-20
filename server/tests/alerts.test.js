@@ -442,8 +442,8 @@ test('Staff role boundaries on /tables, /notifications, and alerts; guest secret
     assert.deepEqual(state.orders, [])
   }
 
-  for (const authedGuest of [otherGuest, signedCustomer]) {
-    await authedGuest.get(`/api/restaurants/${slug}/tables`).expect(403)
-    await authedGuest.get(`/api/restaurants/${slug}/notifications`).expect(403)
-  }
+  await otherGuest.get(`/api/restaurants/${slug}/tables`).expect(401)
+  await otherGuest.get(`/api/restaurants/${slug}/notifications`).expect(401)
+  await signedCustomer.get(`/api/restaurants/${slug}/tables`).expect(403)
+  await signedCustomer.get(`/api/restaurants/${slug}/notifications`).expect(403)
 })

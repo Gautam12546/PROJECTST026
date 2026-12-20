@@ -32,8 +32,13 @@ export default function TableToken() {
       .then((r) => {
         if (alive) setResolved({ status: 'ok', slug: r.data.slug, tableNumber: r.data.tableNumber })
       })
-      .catch(() => {
-        if (alive) setResolved({ status: 'error', slug: null, tableNumber: null })
+      .catch((e) => {
+        if (alive)
+          setResolved({
+            status: e.response?.data?.message === 'Restaurant currently unavailable.' ? 'unavailable' : 'error',
+            slug: null,
+            tableNumber: null,
+          })
       })
     return () => {
       alive = false
@@ -54,12 +59,12 @@ export default function TableToken() {
   useSEO({ title: restaurantName ? `Table ${resolved.tableNumber} | ${restaurantName}` : 'Table menu | Restro' })
 
   if (resolved.status === 'loading') return <Skeleton className="py-32" />
-  if (resolved.status === 'error' || (currentSlug === resolved.slug && notFound)) {
+  if (resolved.status === 'error' || resolved.status === 'unavailable' || (currentSlug === resolved.slug && notFound)) {
     return (
       <div className="max-w-xl mx-auto px-4 py-20">
         <EmptyState
-          title="This table code is not valid"
-          text="Ask a member of staff for a new QR code, or browse open restaurants."
+          title={resolved.status === 'unavailable' ? 'Restaurant currently unavailable' : 'This table code is not valid'}
+          text={resolved.status === 'unavailable' ? 'This restaurant is not accepting orders right now. Please check back later.' : 'Ask a member of staff for a new QR code, or browse open restaurants.'}
           to="/restaurants"
           action="Browse restaurants"
         />

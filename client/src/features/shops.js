@@ -17,20 +17,29 @@ export const useMenuPath = () =>
       : `/r/${s.restaurant.slug}/menu`
   })
 
-export const DEMO_PLAN = { priceInr: 99, periodDays: 30, mode: 'mock' }
+const DEMO_PLAN = { priceInr: null, periodDays: null, mode: 'mock' }
 
 /** Price and period of the owner plan, as configured on the server. */
 export function usePlan() {
   const [plan, setPlan] = useState(DEMO_PLAN)
+  const [loading, setLoading] = useState(!DEMO_MODE)
+  const [error, setError] = useState('')
   useEffect(() => {
     if (DEMO_MODE) return
     let alive = true
-    api.get('/plan').then((r) => alive && setPlan(r.data)).catch(() => {})
+    api.get('/plan')
+      .then((r) => {
+        if (alive) setPlan(r.data)
+      })
+      .catch((e) => {
+        if (alive) setError(e.message)
+      })
+      .finally(() => alive && setLoading(false))
     return () => {
       alive = false
     }
   }, [])
-  return plan
+  return { ...plan, loading, error }
 }
 
 /** Restaurants listed on the public directory. */
@@ -105,7 +114,10 @@ export async function openCheckout({ keyId, orderId, amount, currency, name = 'R
       modal: { ondismiss: () => resolve(null) },
       handler: (res) => resolve({ paymentId: res.razorpay_payment_id, signature: res.razorpay_signature }),
     })
-    checkout.on('payment.failed', (e) => toast.error(e.error?.description || 'Payment failed. Try again.'))
+    checkout.on('payment.failed', (e) => {
+      toast.error(e.error?.description || 'Payment failed. Try again.')
+      resolve({ failed: true })
+    })
     checkout.open()
   })
 }
@@ -131,7 +143,16 @@ export async function payForPlan(slug, { name, email } = {}) {
     }
     if (order.mode === 'mock') return await verify()
     const paid = await openCheckout({ ...order, description: 'Restaurant plan', prefill: { name, email } })
-    return paid ? await verify(paid) : false
+    if (!paid) {
+      await api.post(`/restaurants/${slug}/subscription/failed`, { orderId: order.orderId, status: 'cancelled' })
+      toast('Payment cancelled. You can try again when you are ready.')
+      return false
+    }
+    if (paid.failed) {
+      await api.post(`/restaurants/${slug}/subscription/failed`, { orderId: order.orderId, status: 'failed' })
+      return false
+    }
+    return await verify(paid)
   } catch (e) {
     toast.error(e.message)
     return false

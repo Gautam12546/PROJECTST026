@@ -31,10 +31,10 @@ export function slugify(name = '') {
 }
 
 /** unpaid: never paid. active: paid and in date. expired: period ended. suspended: blocked by the platform. */
-export function planStatus(shop, now = Date.now()) {
+export function planStatus(shop, now = Date.now(), allowSample = process.env.NODE_ENV !== 'production') {
   if (!shop) return 'unpaid'
   if (shop.suspended) return 'suspended'
-  if (shop.sample) return 'active'
+  if (shop.sample && allowSample) return 'active'
   const until = shop.plan?.paidUntil
   if (!until) return 'unpaid'
   return until > now ? 'active' : 'expired'
@@ -64,16 +64,35 @@ export const hasShopPermission = (user, shop, permission) =>
   isManager(user, shop) ||
   (isRestaurantStaff(user, shop) && STAFF_PERMISSIONS[user.staffRole].includes(permission))
 
+export function subscriptionRequired(res) {
+  return res.status(403).json({
+    success: false,
+    code: 'SUBSCRIPTION_REQUIRED',
+    message: 'Please activate your subscription to access this feature.',
+  })
+}
+
+export function requireActiveSubscription(req, res, next) {
+  if (!req.user) fail(401, 'Sign in to continue.')
+  if (!isManager(req.user, req.shop) && !isRestaurantStaff(req.user, req.shop))
+    fail(403, 'This account does not have permission.')
+  if (req.user.role !== 'admin' && planStatus(req.shop) !== 'active')
+    return subscriptionRequired(res)
+  next()
+}
+
 export function requireShopPermission(permission) {
-  return (req, _res, next) => {
+  return (req, res, next) => {
     if (!req.user) fail(401, 'Sign in to continue.')
     if (!hasShopPermission(req.user, req.shop, permission)) fail(403, 'This account does not have permission.')
+    if (req.user.role !== 'admin' && planStatus(req.shop) !== 'active')
+      return requireActiveSubscription(req, res, next)
     next()
   }
 }
 
 /** What the browser may know about a shop. Owner-only fields appear only for managers. */
-export function shapeShop(shop, manage = false, now = Date.now()) {
+export function shapeShop(shop, manage = false, now = Date.now(), includePlan = false) {
   const status = planStatus(shop, now)
   const out = {
     slug: shop.slug,
@@ -110,6 +129,8 @@ export function shapeShop(shop, manage = false, now = Date.now()) {
         ? { keyId: shop.payments.keyId, mode: shop.payments.mode, hasWebhook: Boolean(shop.payments.webhookSealed) }
         : null,
     })
+  else if (includePlan)
+    out.plan = { status, paidUntil: shop.plan?.paidUntil || null, sample: Boolean(shop.sample) }
   return out
 }
 

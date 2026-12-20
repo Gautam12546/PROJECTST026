@@ -17,6 +17,7 @@ test('Config: defaults, lists of origins, empty env values and production rules'
   assert.equal(config({ NODE_ENV: 'production', APP_ORIGIN: 'https://x.test', COOKIE_SAMESITE: 'none' }).COOKIE_SAMESITE, 'none')
   assert.throws(() => config({ PORT: 'abc' }), /PORT/)
   assert.equal(config({ NODE_ENV: 'production', APP_ORIGIN: 'https://x.test' }).SEED_SAMPLE_MENU, false)
+  assert.throws(() => config({ NODE_ENV: 'production', APP_ORIGIN: 'https://x.test', SEED_SAMPLE_MENU: 'true' }), /SEED_SAMPLE_MENU/)
 })
 test('Seed data is internally consistent', () => {
   assert.equal(new Set(MENU.map((m) => m.id)).size, MENU.length)

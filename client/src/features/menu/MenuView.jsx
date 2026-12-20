@@ -189,10 +189,14 @@ export function MenuBrowser({ limit, showFilters = false, id = 'menu' }) {
 }
 
 export function ClosedNotice() {
+  const name = useRestaurant((s) => s.restaurant.name)
   return (
-    <p role="status" className="panel p-4 mb-8 text-center text-restro-text-secondary">
-      This restaurant is not taking orders through Restro right now. You can still look at the menu.
-    </p>
+    <section role="status" className="panel mx-auto max-w-xl p-8 text-center sm:p-12">
+      <p className="eyebrow justify-center">Restro</p>
+      <h1 className="mt-4 font-display text-heading-xl">Restaurant currently unavailable</h1>
+      <p className="mt-3 text-restro-text-secondary">{name} is not accepting orders right now. Please check back later.</p>
+      <Link to="/restaurants" className="btn-secondary mt-7">Browse restaurants</Link>
+    </section>
   )
 }
 
@@ -216,6 +220,8 @@ export function CartBar() {
 export default function MenuView({ tableId, tableToken = null }) {
   const restaurant = useRestaurant((s) => s.restaurant)
   const activeToken = useRestaurant((s) => (s.cart.tableId === tableId ? tableToken || s.cart.tableToken : tableToken))
+  if (restaurant.acceptingOrders === false)
+    return <main className="mx-auto max-w-7xl px-4 py-16 md:px-8"><ClosedNotice /></main>
   return (
     <div className="max-w-7xl mx-auto px-4 md:px-8 pt-6 pb-32">
       <header className="text-center max-w-2xl mx-auto mb-12">
@@ -226,7 +232,6 @@ export default function MenuView({ tableId, tableToken = null }) {
           {tableId ? ` You are ordering for table ${tableId}.` : ''}
         </p>
       </header>
-      {restaurant.acceptingOrders === false && <ClosedNotice />}
       {tableId && <TableServices tableId={tableId} tableToken={activeToken} />}
       <MenuBrowser showFilters />
       <section className="mt-20 grid gap-8 lg:grid-cols-[2fr_3fr] items-center panel p-6 sm:p-10">
