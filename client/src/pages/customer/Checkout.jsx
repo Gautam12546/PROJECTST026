@@ -11,9 +11,11 @@ import { DEMO_MODE } from '@services/config'
 
 export default function Checkout() {
   const navigate = useNavigate()
-  const { user } = useAuth()
+  const { user, guestSession } = useAuth()
   const { cart, menu, tables, setTable, setOrderType, placeOrder, restaurant } = useRestaurant()
-  const [note, setNote] = useState(user.diet ? `Diet: ${user.diet}` : '')
+  const [note, setNote] = useState(user?.diet ? `Diet: ${user.diet}` : '')
+  const [guestName, setGuestName] = useState('')
+  const [guestPhone, setGuestPhone] = useState('')
   const [payment, setPayment] = useState('counter')
   const [error, setError] = useState('')
   const [done, setDone] = useState(null)
@@ -39,14 +41,20 @@ export default function Checkout() {
       tableToken: takeaway ? null : cart.tableToken,
       note: note.trim(),
       payment: online ? 'online' : takeaway ? 'counter' : payment,
-      customerId: user.email,
-      customerName: user.name,
+      customerId: user?.email,
+      customerName: user?.name || guestName.trim(),
+      customerPhone: user?.phone || guestPhone.trim(),
+      guestSessionId: guestSession?.id,
     })
     if (!order) return setSending(false)
     if (online) {
       // The money goes to this restaurant's own Razorpay account. If the guest closes the window,
       // the order stays "awaiting payment" and can be paid or cancelled from the order page.
-      const paid = await payForOrder({ id: order.id, restaurantSlug: restaurant.slug, restaurantName: restaurant.name }, { name: user.name, email: user.email })
+      const paid = await payForOrder(
+        { id: order.id, restaurantSlug: restaurant.slug, restaurantName: restaurant.name },
+        { name: user?.name || guestName.trim(), email: user?.email },
+        order.trackingToken,
+      )
       if (paid) toast.success(`Paid ${inr(total)} to ${restaurant.name}`)
     } else toast.success('Order sent to the kitchen')
     setDone(order.id)
@@ -96,9 +104,19 @@ export default function Checkout() {
               {error && <p className="text-restro-error text-sm mt-2" role="alert">{error}</p>}
             </div>
           )}
-          <Field label="Note for the kitchen (optional)" id="note">
+          <Field label="Special cooking instructions (optional)" id="note">
             <textarea id="note" className="input" rows="3" maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} />
           </Field>
+          {!user && (
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Your name" id="guest-name">
+                <input id="guest-name" className="input" maxLength={80} required value={guestName} onChange={(e) => setGuestName(e.target.value)} />
+              </Field>
+              <Field label="Phone (optional)" id="guest-phone">
+                <input id="guest-phone" className="input" type="tel" maxLength={30} value={guestPhone} onChange={(e) => setGuestPhone(e.target.value)} />
+              </Field>
+            </div>
+          )}
           {(!takeaway || canPayOnline) && (
             <fieldset>
               <legend className="label">Payment</legend>

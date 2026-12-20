@@ -17,8 +17,8 @@ const post = (a, path) => a.post('/api/' + path).set('Origin', origin)
 const put = (a, path) => a.put('/api/' + path).set('Origin', origin)
 const patch = (a, path) => a.patch('/api/' + path).set('Origin', origin)
 
-async function who(name, role = 'customer') {
-  const a = request.agent(app)
+async function who(name, role = 'customer', server = app) {
+  const a = request.agent(server)
   const res = await post(a, 'auth/register')
     .send({ name, email: `${name}@example.org`, password: 'fictional-test-password', role })
     .expect(200)
@@ -38,9 +38,9 @@ async function openShop(owner, name) {
 
 const cookieOf = (agent) => agent._sidCookie || ''
 
-function openSse(path, cookie) {
+function openSse(path, cookie, origin = baseUrl) {
   return new Promise((resolve, reject) => {
-    const url = new URL(baseUrl + path)
+    const url = new URL(origin + path)
     const req = http.request(
       {
         hostname: url.hostname,
@@ -270,6 +270,14 @@ test('SSE enforces auth, proxy headers, connection limits, tenant/guest isolatio
     cookieOf(guest1),
     cookieOf(guest2),
   ]
+  const anonymousGuest1 = request.agent(app)
+  const anonymousGuest2 = request.agent(app)
+  const anonymousCookie1 = (
+    await post(anonymousGuest1, 'auth/guest-session').send({}).expect(200)
+  ).headers['set-cookie'].find((cookie) => cookie.startsWith('guest_sid=')).split(';')[0]
+  const anonymousCookie2 = (
+    await post(anonymousGuest2, 'auth/guest-session').send({}).expect(200)
+  ).headers['set-cookie'].find((cookie) => cookie.startsWith('guest_sid=')).split(';')[0]
 
   // Unauthenticated and unauthorized subscriptions rejected
   const unauth = await openSse('/api/events', '')
@@ -289,12 +297,15 @@ test('SSE enforces auth, proxy headers, connection limits, tenant/guest isolatio
   const sOwnerB = await openSse(`/api/events?slug=${slugB}`, cookieOwnerB)
   const sGuest1 = await openSse('/api/events', cookieGuest1)
   const sGuest2 = await openSse('/api/events', cookieGuest2)
+  const sAnonymous1 = await openSse('/api/events', anonymousCookie1)
+  const sAnonymous2 = await openSse('/api/events', anonymousCookie2)
 
   assert.equal(sOwnerA.status, 200)
   assert.equal(sOwnerA.headers['x-accel-buffering'], 'no')
   assert.match(sOwnerA.headers['cache-control'], /no-transform/)
   await waitFor(() => sOwnerA.events.some((e) => e.event === 'ready'))
   await waitFor(() => sGuest1.events.some((e) => e.event === 'ready'))
+  await waitFor(() => sAnonymous1.events.some((e) => e.event === 'ready'))
 
   // Guest 1 places order at Shop A (Table 1); Guest 2 is also at Table 1 -> Guest 2 must NOT receive it; Owner B must NOT receive it
   const ord = (
@@ -310,6 +321,15 @@ test('SSE enforces auth, proxy headers, connection limits, tenant/guest isolatio
   await patch(ownerA, `restaurants/${slugA}/orders/${ord.id}`).send({ status: 'preparing' }).expect(204)
   await waitFor(() => sGuest1.events.some((e) => e.event === 'order' && e.data.order.status === 'preparing'))
 
+  const anonymousOrder = (
+    await post(anonymousGuest1, `restaurants/${slugA}/orders`)
+      .send({ type: 'dine-in', tableId: 1, payment: 'counter', customerName: 'Walk-in', items: [{ id: dishA, qty: 1 }] })
+      .expect(201)
+  ).body
+  await waitFor(() => sAnonymous1.events.some((e) => e.event === 'order' && e.data.order.id === anonymousOrder.id))
+  await patch(ownerA, `restaurants/${slugA}/orders/${anonymousOrder.id}`).send({ status: 'preparing' }).expect(204)
+  await waitFor(() => sAnonymous1.events.some((e) => e.event === 'order' && e.data.order.status === 'preparing'))
+
   // Guest calls waiter at Shop A -> only Owner A receives service event
   const tokA3 = (await ownerA.get(`/api/restaurants/${slugA}/tables`).expect(200)).body.find((t) => t.number === 3).token
   await post(request(app), `restaurants/${slugA}/table-service`).send({ tableToken: tokA3, type: 'waiter' }).expect(201)
@@ -317,6 +337,7 @@ test('SSE enforces auth, proxy headers, connection limits, tenant/guest isolatio
 
   // Assert strict isolation: Guest 2 got zero order/service events, Owner B got zero Shop A events
   assert.equal(sGuest2.events.filter((e) => e.event !== 'ready').length, 0)
+  assert.equal(sAnonymous2.events.filter((e) => e.event !== 'ready').length, 0)
   assert.equal(sOwnerB.events.filter((e) => e.event !== 'ready').length, 0)
   assert.equal(sGuest1.events.filter((e) => e.event === 'service').length, 0)
 
@@ -334,7 +355,7 @@ test('SSE enforces auth, proxy headers, connection limits, tenant/guest isolatio
 
   // Closing a stream removes dead listener from hub
   await sGuest2.close()
-  await waitFor(() => app.locals.hub.stats().connections === 3)
+  await waitFor(() => app.locals.hub.stats().connections === 5)
 
   // Logout closes active SSE stream for that session
   await post(guest1, 'auth/logout').expect(204)
@@ -351,6 +372,58 @@ test('SSE enforces auth, proxy headers, connection limits, tenant/guest isolatio
   await waitFor(() => sShort.isClosed(), 1500)
   assert.ok(sShort.events.some((e) => e.event === 'expired'))
 
-  await Promise.all([sOwnerA.close(), sOwnerB.close(), sGuest1.close(), sShort.close()])
+  await Promise.all([sOwnerA.close(), sOwnerB.close(), sGuest1.close(), sAnonymous1.close(), sAnonymous2.close(), sShort.close()])
   await waitFor(() => app.locals.hub.stats().connections === 0)
+})
+
+test('Staff live streams receive only the events allowed by their restaurant role', async () => {
+  const staffDb = fakeDb()
+  await indexes(staffDb)
+  const staffApp = createApp(staffDb, cfg)
+  const owner = await who('staffsseowner', 'owner', staffApp)
+  const guest = await who('staffsseguest', 'customer', staffApp)
+  const slug = await openShop(owner, 'Staff SSE Cafe')
+  const menuId = (await owner.get(`/api/restaurants/${slug}/state`).expect(200)).body.menu[0].id
+
+  async function accept(role, emailPrefix) {
+    const invitation = (await post(owner, `restaurants/${slug}/staff`)
+      .send({ name: emailPrefix, email: `${emailPrefix}@example.org`, role })
+      .expect(201)).body
+    const token = new URL(invitation.inviteUrl).pathname.split('/').pop()
+    const agent = request.agent(staffApp)
+    const accepted = await post(agent, `auth/staff-invites/${token}/accept`).send({ password: `${emailPrefix}-password-123` }).expect(200)
+    agent._sidCookie = accepted.headers['set-cookie']?.[0]?.split(';')[0] || ''
+    return agent
+  }
+
+  const kitchen = await accept('Kitchen', 'ssekitchen')
+  const floor = await accept('Floor', 'ssefloor')
+  let server
+  await new Promise((resolve) => {
+    server = staffApp.listen(0, '127.0.0.1', resolve)
+  })
+  const addr = server.address()
+  const staffOrigin = `http://127.0.0.1:${addr.port}`
+  const kitchenStream = await openSse(`/api/events?slug=${slug}`, cookieOf(kitchen), staffOrigin)
+  const floorStream = await openSse(`/api/events?slug=${slug}`, cookieOf(floor), staffOrigin)
+
+  try {
+    assert.equal(kitchenStream.status, 200)
+    assert.equal(floorStream.status, 200)
+    await waitFor(() => kitchenStream.events.some((e) => e.event === 'ready') && floorStream.events.some((e) => e.event === 'ready'))
+    const tables = (await owner.get(`/api/restaurants/${slug}/tables`).expect(200)).body
+    const table2 = tables.find((t) => t.number === 2)
+    await post(request(staffApp), `restaurants/${slug}/table-service`).send({ tableToken: table2.token, type: 'waiter' }).expect(201)
+    await waitFor(() => floorStream.events.some((e) => e.event === 'service'))
+    assert.equal(kitchenStream.events.some((e) => e.event === 'service'), false)
+
+    const order = (await post(guest, `restaurants/${slug}/orders`)
+      .send({ type: 'dine-in', tableId: 2, note: '', payment: 'counter', items: [{ id: menuId, qty: 1 }] })
+      .expect(201)).body
+    await waitFor(() => kitchenStream.events.some((e) => e.event === 'order' && e.data.order.id === order.id))
+    assert.equal(floorStream.events.some((e) => e.event === 'order'), false)
+  } finally {
+    await Promise.all([kitchenStream.close(), floorStream.close()])
+    await new Promise((resolve) => server.close(resolve))
+  }
 })

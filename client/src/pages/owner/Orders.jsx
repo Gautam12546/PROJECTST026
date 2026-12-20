@@ -3,6 +3,7 @@ import { BellRing, Check, Receipt, Volume2, VolumeX } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { PageHeader } from '@components/ui/kit'
 import { useRestaurant, NEXT_STATUS, orderPlace } from '@features/store'
+import { useAuth } from '@contexts/AuthContext'
 import { clock, minutesSince, shortId } from '@utils/format'
 import { useNow } from '@utils/useNow'
 
@@ -39,10 +40,15 @@ function playAlertSound() {
 
 export default function KitchenBoard() {
   const { shopOrders: orders, serviceRequests = [], setStatus, resolveService } = useRestaurant()
+  const { user } = useAuth()
+  const canViewOrders = user?.role !== 'staff' || ['Manager', 'Kitchen'].includes(user.staffRole)
+  const canViewServices = user?.role !== 'staff' || ['Manager', 'Floor'].includes(user.staffRole)
+  const floorView = user?.role === 'staff' && user.staffRole === 'Floor'
   const sseConnected = useRestaurant((s) => s.sseConnected)
   const now = useNow()
   const [sound, setSound] = useState(true)
   const seenRef = useRef(null)
+  const seenOrdersRef = useRef(null)
 
   useEffect(() => {
     const ids = new Set(serviceRequests.map((r) => r.id))
@@ -55,6 +61,17 @@ export default function KitchenBoard() {
     if (fresh.length && sound) playAlertSound()
   }, [serviceRequests, sound])
 
+  useEffect(() => {
+    const ids = new Set(orders.map((order) => order.id))
+    if (seenOrdersRef.current === null) {
+      seenOrdersRef.current = ids
+      return
+    }
+    const fresh = [...ids].some((id) => !seenOrdersRef.current.has(id))
+    seenOrdersRef.current = ids
+    if (fresh && sound) playAlertSound()
+  }, [orders, sound])
+
   const markDone = async (req) => {
     if ((await resolveService(req.id)) === false) return
     toast.success(`Table ${req.tableId} ${req.type === 'bill' ? 'bill request' : 'waiter call'} done`)
@@ -63,8 +80,8 @@ export default function KitchenBoard() {
   return (
     <>
       <PageHeader
-        title="Kitchen board"
-        text={sseConnected ? 'Oldest tickets first. Updates live automatically.' : 'Oldest tickets first. Updates automatically every 15 seconds.'}
+        title={floorView ? 'Table requests' : 'Kitchen board'}
+        text={floorView ? 'Waiter calls and bill requests for your restaurant.' : sseConnected ? 'Oldest tickets first. Updates live automatically.' : 'Oldest tickets first. Updates automatically every 15 seconds.'}
       >
         <button
           type="button"
@@ -77,7 +94,7 @@ export default function KitchenBoard() {
         </button>
       </PageHeader>
 
-      {serviceRequests.length > 0 && (
+      {canViewServices && serviceRequests.length > 0 && (
         <section aria-label="Table alerts" className="panel border-restro-gold/50 bg-restro-gold/5 p-4 mb-6">
           <h2 className="font-display text-heading-sm flex items-center gap-2 text-restro-gold mb-3">
             <BellRing size={18} aria-hidden="true" />
@@ -104,7 +121,12 @@ export default function KitchenBoard() {
         </section>
       )}
 
-      <div className="grid gap-4 lg:grid-cols-3">
+      {floorView && serviceRequests.length === 0 && (
+        <p className="panel p-6 text-center text-restro-text-secondary">No waiter or bill requests are waiting.</p>
+      )}
+
+      {canViewOrders && (
+        <div className="grid gap-4 lg:grid-cols-3">
         {COLUMNS.map(([status, title, action]) => {
           const list = orders.filter((o) => o.status === status).sort((a, b) => a.createdAt - b.createdAt)
           return (
@@ -113,6 +135,7 @@ export default function KitchenBoard() {
               <ul className="space-y-3">
                 {list.map((o) => {
                   const mins = minutesSince(o.createdAt, now)
+                  const canReject = status === 'placed' && o.paymentStatus !== 'paid' && (user?.role !== 'staff' || user.staffRole === 'Manager')
                   return (
                     <li key={o.id} className="rounded-lg bg-[#F6F0E4] text-[#1C1712] shadow-card p-4">
                       <div className="flex justify-between items-baseline">
@@ -127,7 +150,22 @@ export default function KitchenBoard() {
                         {o.items.map((i) => <li key={i.id}><span className="font-mono font-medium">{i.qty} ×</span> {i.name}</li>)}
                       </ul>
                       {o.note && <p className="text-sm font-medium mb-3">Note: {o.note}</p>}
-                      <button className="btn btn-sm w-full bg-[#1C1712] text-[#F6F0E4] hover:bg-black" onClick={() => setStatus(o.id, NEXT_STATUS[status])}>{action}</button>
+                      <div className="grid gap-2">
+                        <button className="btn btn-sm w-full bg-[#1C1712] text-[#F6F0E4] hover:bg-black" onClick={() => setStatus(o.id, NEXT_STATUS[status])}>
+                          {status === 'placed' ? 'Accept & start cooking' : action}
+                        </button>
+                        {canReject && (
+                          <button
+                            className="btn-ghost btn-sm w-full text-[#9F2D22] hover:bg-[#9F2D22]/10"
+                            onClick={() => window.confirm('Reject this order and return reserved stock to the menu?') && setStatus(o.id, 'cancelled')}
+                          >
+                            Reject order
+                          </button>
+                        )}
+                        {status === 'placed' && o.paymentStatus === 'paid' && (
+                          <p className="text-xs text-[#694D28]">Paid online orders need a Razorpay refund before they can be rejected.</p>
+                        )}
+                      </div>
                     </li>
                   )
                 })}
@@ -136,7 +174,8 @@ export default function KitchenBoard() {
             </section>
           )
         })}
-      </div>
+        </div>
+      )}
     </>
   )
 }

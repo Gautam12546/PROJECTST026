@@ -1,9 +1,11 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { CheckCircle2, ExternalLink, Loader2, ShieldCheck } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { PageHeader, Field } from '@components/ui/kit'
 import { useRestaurant } from '@features/store'
 import { API_BASE_URL, DEMO_MODE } from '@services/config'
+import api from '@services/api'
+import { inr, shortId } from '@utils/format'
 
 const KEY_ID = /^rzp_(test|live)_[A-Za-z0-9]{8,40}$/
 
@@ -14,9 +16,26 @@ export default function Payments() {
   const [form, setForm] = useState({ keyId: '', keySecret: '', webhookSecret: '' })
   const [errors, setErrors] = useState({})
   const [busy, setBusy] = useState(false)
+  const [ledger, setLedger] = useState({ entries: [], loading: true, error: '' })
   const connected = r.payments
   const webhookUrl = `${new URL(API_BASE_URL, window.location.origin).href}/billing/webhook/${r.slug}`
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }))
+
+  useEffect(() => {
+    if (DEMO_MODE || !r.slug) {
+      setLedger({ entries: [], loading: false, error: '' })
+      return
+    }
+    let active = true
+    setLedger({ entries: [], loading: true, error: '' })
+    api
+      .get(`/restaurants/${r.slug}/payments/ledger`)
+      .then(({ data }) => active && setLedger({ entries: data.entries, loading: false, error: '' }))
+      .catch((e) => active && setLedger({ entries: [], loading: false, error: e.message }))
+    return () => {
+      active = false
+    }
+  }, [r.slug])
 
   const submit = async (e) => {
     e.preventDefault()
@@ -99,6 +118,32 @@ export default function Payments() {
           </a>
         </section>
       </div>
+      {!DEMO_MODE && (
+        <section className="panel p-6 mt-6" aria-labelledby="wallet-ledger-heading">
+          <h2 id="wallet-ledger-heading" className="font-display text-heading-md">Restaurant wallet ledger</h2>
+          <p className="text-sm text-restro-text-secondary mt-1">
+            Confirmed guest payments for {r.name}. This is a transaction record only; Razorpay settles funds directly to your account.
+          </p>
+          {ledger.loading && <p className="text-sm text-restro-text-muted mt-4">Loading payment history…</p>}
+          {ledger.error && <p className="text-sm text-restro-error mt-4" role="alert">{ledger.error}</p>}
+          {!ledger.loading && !ledger.error && ledger.entries.length === 0 && (
+            <p className="text-sm text-restro-text-muted mt-4">No confirmed guest payments yet.</p>
+          )}
+          {ledger.entries.length > 0 && (
+            <ul className="mt-4 divide-y divide-restro-border">
+              {ledger.entries.map((entry) => (
+                <li key={entry.orderId} className="flex flex-wrap justify-between gap-2 py-3 text-sm">
+                  <span>
+                    <span className="font-medium">Order {shortId(entry.orderId)}</span>
+                    <span className="block text-xs text-restro-text-muted">{new Date(entry.paidAt).toLocaleString('en-IN')}</span>
+                  </span>
+                  <span className="font-mono font-semibold text-restro-success">+{inr(entry.amountPaise / 100)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
     </>
   )
 }

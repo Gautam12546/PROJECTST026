@@ -43,12 +43,42 @@ export function planStatus(shop, now = Date.now()) {
 export const isManager = (user, shop) =>
   Boolean(user && shop && (user.role === 'admin' || (user.role === 'owner' && shop.ownerId === user._id)))
 
+const STAFF_PERMISSIONS = {
+  Manager: ['orders.read', 'orders.advance', 'orders.reject', 'service.read', 'service.resolve', 'menu.write', 'tables.write', 'restaurant.write', 'analytics.read'],
+  Kitchen: ['orders.read', 'orders.advance'],
+  Floor: ['service.read', 'service.resolve'],
+}
+
+export const isRestaurantStaff = (user, shop) =>
+  Boolean(
+    user &&
+      shop &&
+      user.role === 'staff' &&
+      user.staffActive &&
+      !user.disabled &&
+      user.restaurantId === shop._id &&
+      STAFF_PERMISSIONS[user.staffRole],
+  )
+
+export const hasShopPermission = (user, shop, permission) =>
+  isManager(user, shop) ||
+  (isRestaurantStaff(user, shop) && STAFF_PERMISSIONS[user.staffRole].includes(permission))
+
+export function requireShopPermission(permission) {
+  return (req, _res, next) => {
+    if (!req.user) fail(401, 'Sign in to continue.')
+    if (!hasShopPermission(req.user, req.shop, permission)) fail(403, 'This account does not have permission.')
+    next()
+  }
+}
+
 /** What the browser may know about a shop. Owner-only fields appear only for managers. */
 export function shapeShop(shop, manage = false, now = Date.now()) {
   const status = planStatus(shop, now)
   const out = {
     slug: shop.slug,
     name: shop.name,
+    logo: shop.logo || '',
     tagline: shop.tagline || '',
     cuisine: shop.cuisine || '',
     hours: shop.hours || '',

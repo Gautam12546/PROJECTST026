@@ -5,6 +5,7 @@ import { DEMO_MODE } from '@services/config'
 import { EmptyState } from '@components/ui/kit'
 import Skeleton from '@components/ui/Skeleton'
 import MenuView from '@features/menu/MenuView'
+import { saveGuestDiningContext } from '@features/guestDining'
 import { useRestaurant } from '@features/store'
 import { useSEO } from '@utils/seo'
 
@@ -46,6 +47,7 @@ export default function TableToken() {
   useEffect(() => {
     if (resolved.status === 'ok' && currentSlug === resolved.slug && resolved.tableNumber) {
       setTable(resolved.tableNumber, token)
+      saveGuestDiningContext(resolved.slug, resolved.tableNumber)
     }
   }, [resolved.status, resolved.slug, resolved.tableNumber, currentSlug, token, setTable])
 

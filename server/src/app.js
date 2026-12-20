@@ -5,10 +5,10 @@ import helmet from 'helmet'
 import cookieParser from 'cookie-parser'
 import { ZodError, z } from 'zod'
 import { auth } from './auth.js'
-import { fail, restrict } from './config.js'
+import { fail } from './config.js'
 import { createNotifier } from './notify.js'
 import { createHub } from './realtime.js'
-import { isManager, planStatus } from './tenant.js'
+import { hasShopPermission, isManager, planStatus } from './tenant.js'
 import { restaurant } from './restaurant.js'
 import { billing } from './billing.js'
 import { paymentsRouter } from './payments.js'
@@ -39,10 +39,10 @@ export function createApp(db, cfg, adapters = {}) {
     (req, res, next) => {
       res.set('Cache-Control', 'no-store')
       // CSRF guard: a state-changing request must come from the client origin. A request with no
-      // Origin header cannot be a cross-site browser request, so it is only accepted without a session.
+      // Origin header cannot be a cross-site browser request, so it is only accepted without a session cookie.
       if (!SAFE.has(req.method)) {
         const origin = req.headers.origin
-        const ok = origin ? allowed.has(origin) : !req.cookies?.sid
+        const ok = origin ? allowed.has(origin) : !req.cookies?.sid && !req.cookies?.guest_sid
         if (!ok) return res.status(403).json({ message: 'Invalid origin.' })
       }
       next()
@@ -67,7 +67,8 @@ export function createApp(db, cfg, adapters = {}) {
       res.status(503).json({ ok: false, db: false })
     }
   })
-  app.get('/api/events', restrict(), async (req, res) => {
+  app.get('/api/events', async (req, res) => {
+    if (!req.user && !req.guestSession) fail(401, 'Sign in or start a guest session to continue.')
     const { slug } = z
       .object({
         slug: z
@@ -86,13 +87,25 @@ export function createApp(db, cfg, adapters = {}) {
       shop = await db.collection('restaurants').findOne({ slug })
       if (!shop || (!isManager(req.user, shop) && ['unpaid', 'suspended'].includes(planStatus(shop))))
         fail(404, 'Restaurant not found.')
-      if (!isManager(req.user, shop)) fail(403, 'Only the owner of this restaurant can subscribe to restaurant events.')
+      if (
+        !hasShopPermission(req.user, shop, 'orders.read') &&
+        !hasShopPermission(req.user, shop, 'service.read')
+      )
+        fail(403, 'This account does not have permission to subscribe to restaurant events.')
     }
     const client = hub.subscribe(req, res, {
-      userId: req.user._id,
-      sessionHash: req.session?.id || null,
-      sessionExpiresAt: req.session?.expiresAt || null,
+      userId: req.user?._id || `guest:${req.guestSession.id}`,
+      sessionHash: req.session?.id || req.guestSession?.id || null,
+      sessionExpiresAt: req.session?.expiresAt || req.guestSession?.expiresAt || null,
       shopId: shop?._id || null,
+      shopEvents:
+        req.user?.role === 'staff'
+          ? req.user.staffRole === 'Manager'
+            ? ['order', 'service']
+            : req.user.staffRole === 'Kitchen'
+              ? ['order']
+              : ['service']
+          : null,
     })
     if (!client) return res.status(429).json({ message: 'Too many live connections open.' })
   })

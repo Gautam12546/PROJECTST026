@@ -25,11 +25,12 @@ const registerSchema = z.object({
 export default function Register() {
   const navigate = useNavigate()
   const [params] = useSearchParams()
+  const ownerSignup = params.get('as') === 'owner'
   const { register: registerUser } = useAuth()
   const [isLoading, setIsLoading] = useState(false)
   const { register, handleSubmit, watch, formState: { errors } } = useForm({
     resolver: zodResolver(registerSchema),
-    defaultValues: { name: '', email: '', password: '', confirmPassword: '', role: params.get('as') === 'owner' ? 'owner' : 'customer', terms: false },
+    defaultValues: { name: '', email: '', password: '', confirmPassword: '', role: ownerSignup ? 'owner' : 'customer', terms: false },
   })
   const role = watch('role')
 
@@ -56,14 +57,18 @@ export default function Register() {
   return (
     <AuthShell title={role === 'owner' ? 'Open your restaurant' : 'Create account'} text={DEMO_MODE ? 'Demo mode: your password is not saved or sent anywhere.' : role === 'owner' ? 'Create your owner account first. You add the restaurant next.' : undefined}>
       <form className="panel p-6 space-y-4" onSubmit={handleSubmit(onSubmit)} noValidate>
-        <fieldset className="grid grid-cols-2 gap-2">
-          <legend className="label">I am a</legend>
-          {[['customer', 'Diner'], ['owner', 'Restaurant owner']].map(([v, l]) => (
-            <label key={v} className={`cursor-pointer text-center rounded-xl border px-3 py-3 text-sm font-medium has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-restro-gold ${role === v ? 'border-restro-gold bg-restro-gold/10 text-restro-gold' : 'border-restro-border text-restro-text-secondary'}`}>
-              <input type="radio" value={v} {...register('role')} className="sr-only" />{l}
-            </label>
-          ))}
-        </fieldset>
+        {ownerSignup ? (
+          <p className="rounded-xl border border-restro-gold/40 bg-restro-gold/10 px-4 py-3 text-sm text-restro-gold">Creating a restaurant owner account</p>
+        ) : (
+          <fieldset className="grid grid-cols-2 gap-2">
+            <legend className="label">I am a</legend>
+            {[['customer', 'Diner'], ['owner', 'Restaurant owner']].map(([v, l]) => (
+              <label key={v} className={`cursor-pointer text-center rounded-xl border px-3 py-3 text-sm font-medium has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-restro-gold ${role === v ? 'border-restro-gold bg-restro-gold/10 text-restro-gold' : 'border-restro-border text-restro-text-secondary'}`}>
+                <input type="radio" value={v} {...register('role')} className="sr-only" />{l}
+              </label>
+            ))}
+          </fieldset>
+        )}
         {input('name', 'Your name', 'text', 'name')}
         {input('email', 'Email', 'email', 'email')}
         {input('password', 'Password', 'password', 'new-password')}

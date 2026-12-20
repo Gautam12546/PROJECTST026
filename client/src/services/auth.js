@@ -43,6 +43,9 @@ const demoAuth = {
     save(key, profile)
     return session(key, profile)
   },
+  async acceptStaffInvite() {
+    throw new Error('Staff invites require a live API and are not available in browser-only demo mode.')
+  },
   async getMe() {
     const email = (localStorage.getItem('restro_token') || '').replace('demo:', '')
     const profile = readProfiles()[email]
@@ -63,3 +66,13 @@ const demoAuth = {
 }
 
 export const authService = DEMO_MODE ? demoAuth : apiAuth
+
+let guestSessionRequest
+export function createGuestSession() {
+  if (DEMO_MODE) return Promise.resolve(null)
+  if (!guestSessionRequest)
+    guestSessionRequest = apiAuth.createGuestSession().finally(() => {
+      guestSessionRequest = null
+    })
+  return guestSessionRequest
+}

@@ -18,6 +18,8 @@ export const authService = {
   login: (email, password, remember = false) =>
     data(api.post('/auth/login', { email, password, remember })),
   register: (body) => data(api.post('/auth/register', body)),
+  acceptStaffInvite: (token, password) => data(api.post(`/auth/staff-invites/${token}/accept`, { password })),
+  createGuestSession: () => data(api.post('/auth/guest-session', {})),
   logout: () => data(api.post('/auth/logout')),
   getMe: () => data(api.get('/auth/me')),
   forgotPassword: (email) => data(api.post('/auth/forgot-password', { email })),

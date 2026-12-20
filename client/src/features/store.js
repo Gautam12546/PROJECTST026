@@ -100,7 +100,7 @@ export const useRestaurant = !DEMO_MODE
             setOrderType: (type) =>
               set((s) => ({ cart: { ...s.cart, slug: s.slug, type, tableId: type === 'takeaway' ? null : s.cart.tableId, tableToken: type === 'takeaway' ? null : s.cart.tableToken } })),
 
-            placeOrder: ({ type = 'dine-in', tableId, note = '', payment, customerId, customerName }) => {
+            placeOrder: ({ type = 'dine-in', tableId, note = '', payment, customerId, customerName, customerPhone, guestSessionId }) => {
               const { cart, menu, restaurant } = get()
               if (!restaurant.acceptingOrders) return null
               const items = Object.entries(cart.items).flatMap(([id, qty]) => {
@@ -125,6 +125,8 @@ export const useRestaurant = !DEMO_MODE
                 payment,
                 customerId,
                 customerName,
+                customerPhone,
+                guestSessionId,
                 items,
                 stockReserved,
                 total: items.reduce((sum, i) => sum + i.price * i.qty, 0),

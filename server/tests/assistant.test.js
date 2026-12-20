@@ -24,8 +24,10 @@ async function openShop(owner, name, extra = {}) {
 }
 const dish = (name, price, category, tags = [], prep = 10, desc = '') => ({ name, price, category, tags, prep, desc })
 /** Ask the assistant and return the final turn from the event stream. */
-async function ask(agent, message, slug, page = 'general') {
-  const res = await post(agent, 'ai/chat').send({ message, slug, page }).expect(200)
+async function ask(agent, message, slug, page = 'general', tableId, conversationId) {
+  const res = await post(agent, 'ai/chat')
+    .send({ message, slug, page, ...(tableId ? { tableId } : {}), ...(conversationId ? { conversationId } : {}) })
+    .expect(200)
   const events = res.text.split('\n\n').filter((e) => e.startsWith('event:')).map((e) => ({ type: e.match(/^event: (\w+)/)[1], data: JSON.parse(e.match(/data: (.*)$/m)[1]) }))
   const error = events.find((e) => e.type === 'error')
   assert.ok(!error, error && error.data.message)
@@ -117,6 +119,43 @@ test('Orders: guests see only their own; only the restaurant owner sees its kitc
   assert.match((await ask(ownerA, 'How many orders today?', A, 'work')).answer, /1 order, ₹480/)
   assert.match((await ask(ownerA, 'what are the best sellers', A, 'work')).answer, /Paneer Tikka.*2 ordered/)
   assert.equal((await ask(ownerB, 'Summarize the active kitchen queue', B, 'work')).answer.includes('empty'), true) // B never sees A's order
+})
+
+test('Anonymous table guests can use restaurant-scoped AI without exposing another session or restaurant history', async () => {
+  const anonymous = request.agent(app)
+  const { body: session } = await post(anonymous, 'auth/guest-session').send({}).expect(200)
+  const tableId = (await request(app).get(`/api/restaurants/${A}/state`).expect(200)).body.tables[0].id
+  const tableIdB = (await request(app).get(`/api/restaurants/${B}/state`).expect(200)).body.tables[0].id
+  const dishId = menuA.find((m) => m.name === 'Paneer Tikka').id
+  const order = (
+    await post(anonymous, `restaurants/${A}/orders`)
+      .send({ type: 'dine-in', tableId, note: '', payment: 'table', customerName: 'Anonymous diner', items: [{ id: dishId, qty: 1 }] })
+      .expect(201)
+  ).body
+
+  const ownOrders = await ask(anonymous, 'Show my recent orders', A, 'orders', tableId)
+  assert.match(ownOrders.answer, new RegExp(order.id.slice(-4).toUpperCase()))
+  assert.match(ownOrders.answer, /Paneer Tikka/)
+  assert.match((await ask(anonymous, 'Show my recent orders', B, 'orders', tableIdB, ownOrders.conversationId)).answer, /no orders/)
+  assert.equal((await ask(anonymous, 'open the restaurants', A, 'general', tableId)).action.route, `/r/${A}/table/${tableId}`)
+  assert.equal((await ask(anonymous, 'help me open a support ticket', A, 'orders', tableId)).action, null)
+  await post(anonymous, 'ai/chat').send({ message: 'hello', slug: A }).expect(400)
+
+  const stranger = request.agent(app)
+  const { body: strangerSession } = await post(stranger, 'auth/guest-session').send({}).expect(200)
+  assert.match((await ask(stranger, 'Show my recent orders', A, 'orders', tableId)).answer, /no orders/)
+  const ownTurns = await db.collection('turns').find({ guestSessionId: session.guest.id }).toArray()
+  assert.ok(ownTurns.length > 0)
+  const [restaurantA, restaurantB] = await Promise.all([
+    db.collection('restaurants').findOne({ slug: A }),
+    db.collection('restaurants').findOne({ slug: B }),
+  ])
+  const sharedConversation = ownTurns.filter((turn) => turn.conversationId === ownOrders.conversationId)
+  assert.deepEqual(
+    new Set(sharedConversation.map((turn) => String(turn.restaurantId))),
+    new Set([String(restaurantA._id), String(restaurantB._id)]),
+  )
+  assert.equal((await db.collection('turns').find({ guestSessionId: strangerSession.guest.id }).toArray()).length, 1)
 })
 
 test('Documents: uploaded by a restaurant, found by keywords, kept inside that restaurant and its audience', async () => {

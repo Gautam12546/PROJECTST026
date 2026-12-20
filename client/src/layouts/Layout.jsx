@@ -7,8 +7,11 @@ import Skeleton from '@components/ui/Skeleton'
 import { useRestaurant } from '@features/store'
 import { useMyShops } from '@features/shops'
 import { STATUS_LABEL } from '@utils/plan'
+import { homeFor, staffCanAccessPath } from '@utils/roles'
+import GuestExperienceShell from '@components/layout/GuestExperienceShell'
+import { getGuestDiningContext } from '@features/guestDining'
 
-const ALLOWED = { customer: ['customer', 'owner', 'admin'], owner: ['owner', 'admin'], admin: ['admin'] }
+const ALLOWED = { customer: ['customer', 'owner', 'admin'], owner: ['owner', 'admin', 'staff'], admin: ['admin'] }
 
 function PlanBanner() {
   const { pathname } = useLocation()
@@ -50,14 +53,20 @@ function OwnerScope() {
   )
 }
 
-function Layout({ role }) {
-  const { loading, hasRole } = useAuth()
+function Layout({ role, guestAllowed = false }) {
+  const { loading, hasRole, user, guestSession } = useAuth()
   const location = useLocation()
+  const guestDining = !user && guestSession && getGuestDiningContext()
 
   if (loading) return <Skeleton />
-  if (!hasRole(ALLOWED[role])) {
+  if (!hasRole(ALLOWED[role]) && !(role === 'customer' && guestAllowed && !user && guestSession)) {
     return <Navigate to="/login" state={{ from: location, role }} replace />
   }
+  if (role === 'owner' && user?.role === 'staff' && !staffCanAccessPath(user.staffRole, location.pathname))
+    return <Navigate to={homeFor('staff', user.staffRole)} replace />
+
+  if (role === 'customer' && guestAllowed && guestDining)
+    return <GuestExperienceShell><Outlet /></GuestExperienceShell>
 
   return (
     <div className="min-h-screen lg:flex">

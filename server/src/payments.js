@@ -1,11 +1,12 @@
 import { Router } from 'express'
 import { z } from 'zod'
-import { id, fail, restrict } from './config.js'
+import { id, fail } from './config.js'
 import { gatewayFor, checkoutSignatureOk, hmac, safeEqual } from './billing.js'
 import { seal, unseal } from './secrets.js'
 import { inr } from './notify.js'
 import { expirePendingOrders } from './stock.js'
 import { manage, shopLoader } from './tenant.js'
+import { guestOrderAuthorized, orderActorFilter } from './guest.js'
 
 /**
  * Guests' online payments. Each restaurant connects ITS OWN Razorpay account, and every order is created
@@ -37,7 +38,9 @@ export async function startCheckout(db, cfg, adapters, shop, order) {
       console.error('Restaurant payment order failed', shop.slug, e.status || '', e.message)
       fail(502, 'The payment service is not reachable. Please try again, or pay at the restaurant.')
     }
-    await db.collection('orders').updateOne({ id: order.id, status: 'pending_payment' }, { $set: { gatewayOrderId } })
+    await db
+      .collection('orders')
+      .updateOne({ id: order.id, restaurantId: shop._id, status: 'pending_payment' }, { $set: { gatewayOrderId } })
   }
   return { mode: 'razorpay', keyId: keys.keyId, orderId: gatewayOrderId, amount, currency: 'INR' }
 }
@@ -51,24 +54,57 @@ async function settleOrder(db, filter, gatewayPaymentId, adapters = {}) {
       { $set: { status: 'placed', paymentStatus: 'paid', paidAt: Date.now(), gatewayPaymentId: gatewayPaymentId || null } },
       { returnDocument: 'after' },
     )
-  const order = res?.value ?? res
-  if (order) {
-    adapters.hub?.emitOrder(order, 'updated')
+  const updated = res?.value ?? res
+  if (updated) {
+    await recordOrderPayment(db, updated)
+    adapters.hub?.emitOrder(updated, 'updated')
     if (adapters.notifier) {
-      const shop = await db.collection('restaurants').findOne({ _id: order.restaurantId })
+      const shop = await db.collection('restaurants').findOne({ _id: updated.restaurantId })
       if (shop) {
-        const count = (order.items || []).reduce((n, i) => n + (i.qty || 1), 0)
-        const place = order.tableId ? `Table ${order.tableId}` : 'Takeaway'
+        const count = (updated.items || []).reduce((n, i) => n + (i.qty || 1), 0)
+        const place = updated.tableId ? `Table ${updated.tableId}` : 'Takeaway'
         await adapters.notifier.notify({
           shop,
           type: 'newOrder',
-          eventKey: `order:${order.id}`,
-          message: `New order #${String(order.id).slice(-4).toUpperCase()} · ${place} · ${count} items · ${inr(order.total)}`,
+          eventKey: `order:${updated.id}`,
+          message: `New order #${String(updated.id).slice(-4).toUpperCase()} · ${place} · ${count} items · ${inr(updated.total)}`,
         })
       }
     }
+    return updated
   }
-  return order
+  const alreadyPaid = await db.collection('orders').findOne({ ...filter, status: 'placed', paymentStatus: 'paid' })
+  if (alreadyPaid) await recordOrderPayment(db, alreadyPaid)
+  return alreadyPaid
+}
+
+async function recordOrderPayment(db, order) {
+  if (order.paymentStatus !== 'paid' || !order.gatewayPaymentId) return
+  const entry = {
+    _id: `${String(order.restaurantId)}:${order.id}`,
+    restaurantId: order.restaurantId,
+    orderId: order.id,
+    gatewayPaymentId: order.gatewayPaymentId,
+    amountPaise: order.total * 100,
+    currency: 'INR',
+    direction: 'credit',
+    paidAt: order.paidAt,
+  }
+  const ledger = db.collection('restaurant_wallet_ledger')
+  try {
+    await ledger.insertOne(entry)
+  } catch (e) {
+    if (e.code !== 11000) throw e
+    const existing = await ledger.findOne({ _id: entry._id })
+    if (
+      !existing ||
+      String(existing.restaurantId) !== String(entry.restaurantId) ||
+      existing.orderId !== entry.orderId ||
+      existing.gatewayPaymentId !== entry.gatewayPaymentId ||
+      existing.amountPaise !== entry.amountPaise
+    )
+      throw e
+  }
 }
 
 const keysSchema = z
@@ -96,13 +132,14 @@ export function paymentsRouter(db, cfg, adapters = {}) {
     if (['payment.captured', 'order.paid'].includes(req.body?.event) && entity?.order_id) {
       const order = await orders.findOne({ restaurantId: shop._id, gatewayOrderId: entity.order_id })
       // Only an exact payment for the full amount confirms the order.
-      if (order && entity.amount === order.total * 100) await settleOrder(db, { id: order.id }, entity.id, adapters)
+      if (order && entity.amount === order.total * 100)
+        await settleOrder(db, { id: order.id, restaurantId: shop._id }, entity.id, adapters)
     }
     res.sendStatus(200)
   })
 
   const shop = Router({ mergeParams: true })
-  shop.use(restrict(), load)
+  shop.use(load)
 
   shop.put('/payments', manage, async (req, res) => {
     const b = keysSchema.parse(req.body)
@@ -128,11 +165,29 @@ export function paymentsRouter(db, cfg, adapters = {}) {
     res.sendStatus(204)
   })
 
+  shop.get('/payments/ledger', manage, async (req, res) => {
+    const entries = await db
+      .collection('restaurant_wallet_ledger')
+      .find(
+        { restaurantId: req.shop._id },
+        { projection: { _id: 0, orderId: 1, gatewayPaymentId: 1, amountPaise: 1, currency: 1, direction: 1, paidAt: 1 } },
+      )
+      .sort({ paidAt: -1 })
+      .limit(100)
+      .toArray()
+    res.json({ entries })
+  })
+
   // Guest: start (or restart) payment for their own unpaid online order.
   const mine = async (req) => {
+    if (!req.user && !req.guestSession) fail(401, 'Sign in or start a guest session to continue.')
     await expirePendingOrders(db, adapters.hub, Date.now(), req.shop._id)
-    const order = await orders.findOne({ id: id.parse(req.params.id), restaurantId: req.shop._id, userId: req.user._id })
-    if (!order) fail(404, 'Order not found.')
+    const order = await orders.findOne({
+      id: id.parse(req.params.id),
+      restaurantId: req.shop._id,
+      ...orderActorFilter(req),
+    })
+    if (!order || (!req.user && !guestOrderAuthorized(req, order))) fail(404, 'Order not found.')
     return order
   }
   shop.post('/orders/:id/pay', async (req, res) => {
@@ -143,11 +198,15 @@ export function paymentsRouter(db, cfg, adapters = {}) {
   shop.post('/orders/:id/pay/verify', async (req, res) => {
     const b = z.object({ paymentId: z.string().min(1).max(80), signature: z.string().min(1).max(200) }).strict().parse(req.body)
     const order = await mine(req)
-    if (order.status !== 'pending_payment') return res.json({ status: order.status, paid: order.paymentStatus === 'paid' })
+    if (order.status !== 'pending_payment') {
+      if (order.paymentStatus === 'paid') await recordOrderPayment(db, order)
+      return res.json({ status: order.status, paid: order.paymentStatus === 'paid' })
+    }
     const keys = keysOf(cfg, req.shop)
     if (!keys || !order.gatewayOrderId || !checkoutSignatureOk(keys.keySecret, order.gatewayOrderId, b.paymentId, b.signature))
       fail(400, 'Payment could not be verified. If money was deducted it will be confirmed shortly.')
-    await settleOrder(db, { id: order.id }, b.paymentId, adapters)
+    const settled = await settleOrder(db, { id: order.id, restaurantId: req.shop._id }, b.paymentId, adapters)
+    if (!settled) fail(409, 'This order is no longer waiting for payment.')
     res.json({ status: 'placed', paid: true })
   })
 

@@ -8,6 +8,7 @@ import { chat, history, conversations } from '@services/ai'
 import { useRestaurant } from '@features/store'
 import { recommend } from '@features/recommend'
 import Starters, { category } from './Starters'
+import { getGuestDiningContext } from '@features/guestDining'
 
 const Message = lazy(() => import('./Message'))
 // Which restaurant the assistant should answer about. Platform pages have none.
@@ -20,7 +21,7 @@ function shopFor(pathname) {
 
 export default function Assistant() {
   const { pathname } = useLocation(),
-    { user } = useAuth()
+    { user, guestSession } = useAuth()
   const [open, setOpen] = useState(false),
     [mount, setMount] = useState(null)
   const [turns, setTurns] = useState([]),
@@ -36,8 +37,10 @@ export default function Assistant() {
   const full = pathname === '/ai-assistant',
     visible = full || open,
     page = category(pathname)
-  const canChat = DEMO_MODE || !!user
+  const guestDining = !user && guestSession && getGuestDiningContext()
+  const canChat = DEMO_MODE || !!user || Boolean(guestDining)
   const cartSize = useRestaurant((s) => Object.keys(s.cart.items).length)
+  const cart = useRestaurant((s) => s.cart)
   useEffect(() => {
     setMount(full ? document.getElementById('assistant-page') : null)
     if (full) setOpen(false)
@@ -121,7 +124,13 @@ export default function Assistant() {
     setStatus('Thinking…')
     try {
       await chat(
-        { message, page, slug: shopFor(pathname), conversationId: conversationId || undefined },
+        {
+          message,
+          page,
+          slug: shopFor(pathname),
+          tableId: guestDining?.tableId || cart.tableId || undefined,
+          conversationId: conversationId || undefined,
+        },
         controller.signal,
         (event, data) => {
           if (event === 'session') setId(data.conversationId)
@@ -143,7 +152,7 @@ export default function Assistant() {
     <section
       role={full ? 'region' : 'dialog'}
       aria-label="Restro assistant"
-      className={'assistant ' + (full ? 'expanded' : 'floating')}
+      className={'assistant print:hidden ' + (full ? 'expanded' : 'floating')}
       onKeyDown={(e) => {
         if (e.key === 'Escape' && !full && !e.defaultPrevented && !e.target.closest('dialog')) close()
       }}
@@ -162,7 +171,7 @@ export default function Assistant() {
             {DEMO_MODE ? 'Demo · menu matching' : 'Menu, orders and policies'}
           </p>
         </div>
-        {canChat && !DEMO_MODE && (
+        {canChat && user && !DEMO_MODE && (
           <button
             className="icon-action"
             title="Chat history"
@@ -193,9 +202,9 @@ export default function Assistant() {
         )}
         {!full && (
           <>
-            <Link className="icon-action" to="/ai-assistant" aria-label="Open full assistant">
+            {!guestDining && <Link className="icon-action" to="/ai-assistant" aria-label="Open full assistant">
               <Maximize2 size={16} />
-            </Link>
+            </Link>}
             <button className="icon-action" onClick={close} aria-label="Collapse assistant">
               <X size={19} />
             </button>
@@ -307,6 +316,7 @@ export default function Assistant() {
         ref={trigger}
         className={
           'assistant-toggle print:hidden ' +
+          (guestDining ? 'hidden ' : '') +
           (cartSize && page === 'menu' ? 'above-cart ' : '') +
           (open ? 'hidden' : '')
         }

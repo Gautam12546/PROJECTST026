@@ -15,7 +15,6 @@ function PlatformFooter() {
         <nav aria-label="Platform">
           <h2 className="font-display text-lg font-semibold mb-3 text-restro-gold">Restro</h2>
           <ul className="space-y-2.5 text-sm text-restro-text-secondary">
-            <li><Link className="hover:text-restro-gold" to="/restaurants">Restaurants</Link></li>
             <li><Link className="hover:text-restro-gold" to="/#how">How it works</Link></li>
             <li><Link className="hover:text-restro-gold" to="/#pricing">Pricing</Link></li>
           </ul>
@@ -23,8 +22,8 @@ function PlatformFooter() {
         <nav aria-label="Account">
           <h2 className="font-display text-lg font-semibold mb-3 text-restro-gold">Account</h2>
           <ul className="space-y-2.5 text-sm text-restro-text-secondary">
-            <li><Link className="hover:text-restro-gold" to="/login">Sign in</Link></li>
-            <li><Link className="hover:text-restro-gold" to="/register">Create account</Link></li>
+            <li><Link className="hover:text-restro-gold" to="/login?as=owner">Owner login</Link></li>
+            <li><Link className="hover:text-restro-gold" to="/register?as=owner">Owner signup</Link></li>
             <li><Link className="hover:text-restro-gold" to="/register?as=owner">Open your restaurant</Link></li>
           </ul>
         </nav>
@@ -46,7 +45,7 @@ export default function Footer() {
     <footer className="border-t border-restro-border bg-restro-bg-elevated">
       <div className="max-w-7xl mx-auto px-4 md:px-8 py-14 grid gap-10 sm:grid-cols-2 lg:grid-cols-[1.6fr_1fr_1fr_1.3fr]">
         <div>
-          <Logo name={r.name} to={base} />
+          <Logo name={r.name} imageUrl={r.logo} to={base} />
           <p className="text-restro-text-secondary text-sm mt-5 max-w-xs leading-relaxed">{r.tagline || r.about}</p>
         </div>
         <nav aria-label="Guests">

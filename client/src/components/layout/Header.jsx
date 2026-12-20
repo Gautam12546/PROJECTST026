@@ -23,14 +23,16 @@ const shopNav = (base) => [
 ]
 
 export default function Header() {
-  const { user, isAuthenticated, logout } = useAuth()
+  const { user, guestSession, isAuthenticated, logout } = useAuth()
   const onShop = useMatch('/r/:slug/*')
   const shopName = useRestaurant((s) => s.restaurant.name)
+  const shopLogo = useRestaurant((s) => s.restaurant.logo)
   const NAV = onShop ? shopNav(`/r/${onShop.params.slug.toLowerCase()}`) : PLATFORM_NAV
   const count = useRestaurant((s) => Object.values(s.cart.items).reduce((a, b) => a + b, 0))
   const [open, setOpen] = useState(false)
   const [scrolled, setScrolled] = useState(false)
   const { pathname } = useLocation()
+  const landing = pathname === '/'
   useEffect(() => {
     setOpen(false)
   }, [pathname])
@@ -56,7 +58,7 @@ export default function Header() {
 
   const account = isAuthenticated ? (
     <>
-      <Link to={homeFor(user.role)} className="btn-outline-gold btn-sm">
+      <Link to={homeFor(user.role, user.staffRole)} className="btn-outline-gold btn-sm">
         My account
       </Link>
       <button onClick={logout} className="btn-ghost btn-sm">
@@ -65,11 +67,12 @@ export default function Header() {
     </>
   ) : (
     <>
-      <Link to="/login" className="btn-outline-gold btn-sm">
-        Login
+      {guestSession && !landing && <Link to="/customer/orders" className="btn-outline-gold btn-sm">My orders</Link>}
+      <Link to={landing ? '/login?as=owner' : '/login'} className="btn-outline-gold btn-sm">
+        {landing ? 'Owner Login' : 'Login'}
       </Link>
-      <Link to={onShop ? '/register' : '/register?as=owner'} className="btn-primary btn-sm">
-        {onShop ? 'Join' : 'Open your restaurant'}
+      <Link to={landing ? '/register?as=owner' : onShop ? '/register' : '/register?as=owner'} className="btn-primary btn-sm">
+        {landing ? 'Owner Signup' : onShop ? 'Join' : 'Open your restaurant'}
       </Link>
     </>
   )
@@ -79,7 +82,7 @@ export default function Header() {
       className={`sticky top-0 z-40 transition-all duration-300 ${scrolled ? 'bg-restro-bg/85 backdrop-blur-xl border-b border-restro-border/70' : 'bg-transparent border-b border-transparent'}`}
     >
       <div className="max-w-7xl mx-auto px-4 md:px-8 h-[72px] flex items-center justify-between gap-4">
-        <Logo {...(onShop && shopName ? { name: shopName, to: `/r/${onShop.params.slug.toLowerCase()}` } : {})} />
+        <Logo {...(onShop && shopName ? { name: shopName, imageUrl: shopLogo, to: `/r/${onShop.params.slug.toLowerCase()}` } : {})} />
         <nav className="hidden lg:flex items-center gap-8" aria-label="Main">
           {NAV.map((n) => item(n))}
         </nav>

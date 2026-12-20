@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link, useNavigate, useLocation } from 'react-router-dom'
+import { Link, useNavigate, useLocation, useSearchParams } from 'react-router-dom'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -22,7 +22,9 @@ const DEMOS = [['guest@demo.restro', 'Guest'], ['owner@demo.restro', 'Owner'], [
 export default function Login() {
   const navigate = useNavigate()
   const location = useLocation()
-  const { login } = useAuth()
+  const { login, logout } = useAuth()
+  const [params] = useSearchParams()
+  const ownerLogin = params.get('as') === 'owner'
   const [showPassword, setShowPassword] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
   const from = location.state?.from?.pathname
@@ -36,6 +38,11 @@ export default function Login() {
     setIsLoading(true)
     try {
       const user = await login(email, password, remember)
+      if (ownerLogin && !['owner', 'admin'].includes(user.role)) {
+        await logout()
+        toast.error('Use a restaurant owner account to sign in here.')
+        return
+      }
       toast.success('Signed in')
       navigate(from || homeFor(user.role), { replace: true })
     } catch (error) {
@@ -46,7 +53,7 @@ export default function Login() {
   }
 
   return (
-    <AuthShell title="Sign in" text={from ? 'Sign in to continue.' : undefined}>
+    <AuthShell title={ownerLogin ? 'Owner login' : 'Sign in'} text={from ? 'Sign in to continue.' : ownerLogin ? 'Sign in to manage your restaurant.' : undefined}>
       {DEMO_MODE && (
         <div className="panel p-4 mb-4">
           <p className="text-sm text-restro-text-secondary mb-3">Demo mode. Enter with a sample account:</p>
@@ -75,7 +82,7 @@ export default function Login() {
           {isLoading && <Loader2 className="w-5 h-5 animate-spin" />}Sign in
         </button>
       </form>
-      <p className="mt-5 text-center text-restro-text-secondary">No account? <Link to="/register" className="text-restro-gold font-medium">Create one</Link></p>
+      <p className="mt-5 text-center text-restro-text-secondary">No account? <Link to={ownerLogin ? '/register?as=owner' : '/register'} className="text-restro-gold font-medium">Create one</Link></p>
     </AuthShell>
   )
 }

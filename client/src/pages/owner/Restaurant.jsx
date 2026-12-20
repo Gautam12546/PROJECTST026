@@ -5,6 +5,7 @@ import { useRestaurant } from '@features/store'
 
 const FIELDS = [
   ['name', 'Restaurant name', 'text', true],
+  ['logo', 'Logo image URL', 'text', false],
   ['tagline', 'Tagline', 'text', false],
   ['cuisine', 'Cuisine line', 'text', true],
   ['hours', 'Opening hours', 'text', true],
@@ -88,6 +89,13 @@ export default function OwnerRestaurant() {
         {FIELDS.map(([k, label, type, required]) => (
           <Field key={k} label={label} id={k}><input id={k} type={type} className="input" required={required} value={form[k] ?? ''} onChange={set(k)} /></Field>
         ))}
+        {form.logo && (
+          <div className="flex items-center gap-3 rounded-xl border border-restro-border bg-restro-bg-elevated p-3">
+            <img src={form.logo} alt="" className="h-14 w-14 rounded-full object-cover" />
+            <p className="text-sm text-restro-text-secondary">Logo preview</p>
+          </div>
+        )}
+        <p className="text-xs text-restro-text-muted -mt-3">Use a public HTTPS image URL or a path served by your site.</p>
         <Field label="Menu categories" id="cats"><input id="cats" className="input" required value={cats} onChange={(e) => setCats(e.target.value)} placeholder="Starters, Mains, Desserts, Drinks" /></Field>
         <p className="text-xs text-restro-text-muted -mt-3">Separate with commas. Up to 12. Dishes keep their category even if you remove it here.</p>
         <div className="grid gap-5 sm:grid-cols-2 pt-2 border-t border-restro-border">
